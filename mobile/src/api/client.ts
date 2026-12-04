@@ -1,5 +1,15 @@
 import { Platform } from 'react-native';
-import type { AnalyzeResponse, SearchResponse, SearchResult } from './types';
+import type {
+  AnalyzeResponse,
+  SearchResponse,
+  SearchResult,
+  Snapshot,
+} from './types';
+
+export type SnapshotResponse = {
+  ticker: string;
+  snapshot: Snapshot;
+};
 
 /** Simulator/emulator defaults. Physical devices must set EXPO_PUBLIC_API_URL to your PC LAN IP. */
 function defaultHost(): string {
@@ -11,13 +21,33 @@ function defaultHost(): string {
 
 const API_BASE = (process.env.EXPO_PUBLIC_API_URL || defaultHost()).replace(/\/$/, '');
 
+export type ChartRange = '1d' | '1w' | '1m' | '3m' | '1y' | '5y' | 'all';
+
+export type ChartPoint = {
+  t: number;
+  close: number;
+};
+
+export type ChartResponse = {
+  ticker: string;
+  range: ChartRange;
+  currency: string;
+  points: ChartPoint[];
+  first: number;
+  last: number;
+  change: number;
+  change_pct: number;
+};
+
 const SEARCH_CACHE_TTL_MS = 45_000;
 const ANALYZE_CACHE_TTL_MS = 90_000;
+const CHART_CACHE_TTL_MS = 90_000;
 
 type CacheEntry<T> = { expiresAt: number; value: T };
 
 const searchCache = new Map<string, CacheEntry<SearchResult[]>>();
 const analyzeCache = new Map<string, CacheEntry<AnalyzeResponse>>();
+const chartCache = new Map<string, CacheEntry<ChartResponse>>();
 
 export function getApiBaseUrl(): string {
   return API_BASE;
@@ -79,15 +109,63 @@ export async function searchTickers(
   return results;
 }
 
+export async function fetchSnapshot(
+  ticker: string,
+  signal?: AbortSignal,
+): Promise<SnapshotResponse> {
+  const url = `${API_BASE}/api/snapshot?ticker=${encodeURIComponent(ticker)}`;
+  const response = await fetch(url, { signal });
+  if (!response.ok) {
+    throw new Error(await readError(response));
+  }
+  return (await response.json()) as SnapshotResponse;
+}
+
+export async function fetchChart(
+  ticker: string,
+  range: ChartRange,
+  signal?: AbortSignal,
+  options?: { refresh?: boolean },
+): Promise<ChartResponse> {
+  const symbol = ticker.trim().toUpperCase();
+  const key = `${symbol}:${range}`;
+  const refresh = options?.refresh === true;
+  if (!refresh) {
+    const cached = readCache(chartCache, key);
+    if (cached) return cached;
+  } else {
+    chartCache.delete(key);
+  }
+
+  const params = new URLSearchParams({ ticker: symbol, range });
+  if (refresh) params.set('refresh', 'true');
+  const url = `${API_BASE}/api/chart?${params.toString()}`;
+  const response = await fetch(url, { signal });
+  if (!response.ok) {
+    throw new Error(await readError(response));
+  }
+  const body = (await response.json()) as ChartResponse;
+  writeCache(chartCache, key, body, CHART_CACHE_TTL_MS, 40);
+  return body;
+}
+
 export async function analyzeTicker(
   ticker: string,
   signal?: AbortSignal,
+  options?: { refresh?: boolean },
 ): Promise<AnalyzeResponse> {
   const key = ticker.trim().toUpperCase();
-  const cached = readCache(analyzeCache, key);
-  if (cached) return cached;
+  const refresh = options?.refresh === true;
+  if (!refresh) {
+    const cached = readCache(analyzeCache, key);
+    if (cached) return cached;
+  } else {
+    analyzeCache.delete(key);
+  }
 
-  const url = `${API_BASE}/api/analyze?ticker=${encodeURIComponent(ticker)}`;
+  const params = new URLSearchParams({ ticker });
+  if (refresh) params.set('refresh', 'true');
+  const url = `${API_BASE}/api/analyze?${params.toString()}`;
   const response = await fetch(url, { signal });
   if (!response.ok) {
     throw new Error(await readError(response));

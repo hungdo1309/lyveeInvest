@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text } from 'react-native';
-import { colors, fonts, space } from '../theme/colors';
+import { colors, fonts } from '../theme/colors';
 
 type Props = {
   onPress: () => void;
@@ -27,7 +27,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     alignSelf: 'flex-start',
     gap: 4,
-    marginBottom: space.lg,
     paddingVertical: 0,
   },
   linkPressed: {

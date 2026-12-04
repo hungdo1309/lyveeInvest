@@ -1,9 +1,9 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { colors, fonts, radius, space } from '../theme/colors';
-import type { AnalyzeResponse } from '../api/types';
+import type { AnalyzeResponse, HorizonComposite, ScoreBlock } from '../api/types';
 import { scoreColor, verdictColor } from '../utils/scoreColor';
-import { FORMULA_PLAIN, scoreFullName } from '../utils/labels';
+import { scoreFullName } from '../utils/labels';
 
 type Props = {
   data: AnalyzeResponse;
@@ -15,45 +15,88 @@ function mutedFor(verdict: string): string {
   return colors.riskMuted;
 }
 
-export function VerdictPanel({ data }: Props) {
-  const { composite, scores } = data;
-  const color = verdictColor(composite.verdict);
-  const tiles = [
-    { key: 'ASYM', score: scores.asymmetry.score },
-    { key: 'VAL', score: scores.valuation.score },
-    { key: 'RISK', score: scores.risk.score },
-  ];
-
+function HorizonVerdict({
+  title,
+  hint,
+  block,
+  testID,
+}: {
+  title: string;
+  hint: string;
+  block: HorizonComposite;
+  testID: string;
+}) {
+  const color = verdictColor(block.verdict);
   return (
     <View
-      style={[styles.panel, { backgroundColor: mutedFor(composite.verdict), borderColor: color }]}
-      testID="verdict-panel"
+      style={[styles.horizonCard, { backgroundColor: mutedFor(block.verdict), borderColor: color }]}
+      testID={testID}
     >
-      <Text style={[styles.verdict, { color }]} testID="verdict-label">
-        {composite.verdict}
+      <Text style={styles.horizonTitle}>{title}</Text>
+      <Text style={styles.horizonHint}>{hint}</Text>
+      <Text style={[styles.horizonVerdict, { color }]}>{block.verdict}</Text>
+      <Text style={styles.horizonScore}>
+        {block.score.toFixed(1)}
+        <Text style={styles.horizonOver}> / 10</Text>
       </Text>
-      <Text style={styles.blurb}>{composite.blurb}</Text>
+      <Text style={styles.horizonBlurb}>{block.blurb}</Text>
+    </View>
+  );
+}
 
-      <View style={styles.scoreBlock}>
-        <Text style={styles.compositeScore} testID="composite-score">
-          {composite.score.toFixed(1)}
-          <Text style={styles.over}> / 10</Text>
-        </Text>
-        <Text style={styles.formula}>{FORMULA_PLAIN}</Text>
+function PillarRow({ block }: { block: ScoreBlock }) {
+  return (
+    <View style={styles.pillarRow}>
+      <View style={styles.pillarNameCol}>
+        <Text style={styles.pillarName}>{scoreFullName(block.label)}</Text>
+        <Text style={styles.pillarCode}>{block.label}</Text>
+      </View>
+      <Text style={[styles.pillarScore, { color: scoreColor(block.label, block.short_term) }]}>
+        {block.short_term.toFixed(1)}
+      </Text>
+      <Text style={[styles.pillarScore, { color: scoreColor(block.label, block.long_term) }]}>
+        {block.long_term.toFixed(1)}
+      </Text>
+    </View>
+  );
+}
+
+export function VerdictPanel({ data }: Props) {
+  const { composite, scores } = data;
+  const pillars = [scores.asymmetry, scores.valuation, scores.risk];
+
+  return (
+    <View style={styles.panel} testID="verdict-panel">
+      <View style={styles.horizonPair}>
+        <HorizonVerdict
+          title="Short-term"
+          hint="Near-term setup"
+          block={composite.short_term}
+          testID="verdict-short"
+        />
+        <HorizonVerdict
+          title="Long-term"
+          hint="Buy & hold lean"
+          block={composite.long_term}
+          testID="verdict-long"
+        />
       </View>
 
-      <View style={styles.tiles}>
-        {tiles.map((tile) => {
-          const tone = scoreColor(tile.key, tile.score);
-          return (
-            <View key={tile.key} style={styles.tile}>
-              <Text style={styles.tileName}>{scoreFullName(tile.key)}</Text>
-              <Text style={styles.tileCode}>{tile.key}</Text>
-              <Text style={[styles.tileScore, { color: tone }]}>{tile.score.toFixed(1)}</Text>
-            </View>
-          );
-        })}
+      <Text style={styles.tableLabel}>Pillar scores</Text>
+      <View style={styles.table}>
+        <View style={styles.tableHeader}>
+          <Text style={[styles.tableHeadCell, styles.tableHeadName]}>Pillar</Text>
+          <Text style={styles.tableHeadCell}>Short</Text>
+          <Text style={styles.tableHeadCell}>Long</Text>
+        </View>
+        {pillars.map((block) => (
+          <PillarRow key={block.label} block={block} />
+        ))}
       </View>
+
+      <Text style={styles.formula}>
+        Each horizon: (Asymmetry + Valuation + (10 − Risk)) / 3
+      </Text>
 
       <Text style={styles.disclaimer}>
         Not investment advice · Rule-based scores and for research only
@@ -64,70 +107,120 @@ export function VerdictPanel({ data }: Props) {
 
 const styles = StyleSheet.create({
   panel: {
-    borderWidth: 1,
-    borderRadius: radius.lg,
-    padding: space.lg,
+    gap: space.md,
   },
-  verdict: {
-    fontFamily: fonts.displayBold,
-    fontSize: 32,
-    letterSpacing: 0.5,
-    marginBottom: space.sm,
-  },
-  blurb: {
-    fontFamily: fonts.body,
-    fontSize: 14,
-    color: colors.textMuted,
-    lineHeight: 21,
-    marginBottom: space.lg,
-  },
-  scoreBlock: {
-    marginBottom: space.lg,
-  },
-  compositeScore: {
-    fontFamily: fonts.monoBold,
-    fontSize: 40,
-    color: colors.text,
-  },
-  over: {
-    fontFamily: fonts.mono,
-    fontSize: 18,
-    color: colors.textDim,
-  },
-  formula: {
-    marginTop: 6,
-    fontFamily: fonts.body,
-    fontSize: 12,
-    color: colors.textDim,
-  },
-  tiles: {
+  horizonPair: {
     flexDirection: 'row',
     gap: space.sm,
-    marginBottom: space.lg,
   },
-  tile: {
+  horizonCard: {
     flex: 1,
-    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderRadius: radius.lg,
+    padding: space.md,
+  },
+  horizonTitle: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 13,
+    color: colors.text,
+  },
+  horizonHint: {
+    fontFamily: fonts.body,
+    fontSize: 11,
+    color: colors.textDim,
+    marginTop: 2,
+    marginBottom: space.sm,
+  },
+  horizonVerdict: {
+    fontFamily: fonts.displayBold,
+    fontSize: 18,
+    letterSpacing: 0.3,
+    marginBottom: 4,
+  },
+  horizonScore: {
+    fontFamily: fonts.monoBold,
+    fontSize: 26,
+    color: colors.text,
+  },
+  horizonOver: {
+    fontFamily: fonts.mono,
+    fontSize: 14,
+    color: colors.textDim,
+  },
+  horizonBlurb: {
+    marginTop: space.sm,
+    fontFamily: fonts.body,
+    fontSize: 12,
+    lineHeight: 17,
+    color: colors.textMuted,
+  },
+  tableLabel: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 13,
+    color: colors.textMuted,
+    marginTop: space.sm,
+  },
+  table: {
+    backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.md,
-    padding: space.md,
+    overflow: 'hidden',
   },
-  tileName: {
-    fontFamily: fonts.body,
-    fontSize: 11,
-    color: colors.textMuted,
+  tableHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: space.md,
+    paddingVertical: space.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+    backgroundColor: colors.surfaceElevated,
   },
-  tileCode: {
+  tableHeadCell: {
+    width: 56,
+    textAlign: 'right',
+    fontFamily: fonts.bodyMedium,
+    fontSize: 12,
+    color: colors.textDim,
+  },
+  tableHeadName: {
+    flex: 1,
+    width: undefined,
+    textAlign: 'left',
+  },
+  pillarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: space.md,
+    paddingVertical: space.md,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  pillarNameCol: {
+    flex: 1,
+  },
+  pillarName: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 14,
+    color: colors.text,
+  },
+  pillarCode: {
     fontFamily: fonts.mono,
-    fontSize: 10,
+    fontSize: 11,
     color: colors.textDim,
     marginTop: 2,
-    marginBottom: 8,
   },
-  tileScore: {
+  pillarScore: {
+    width: 56,
+    textAlign: 'right',
     fontFamily: fonts.monoBold,
-    fontSize: 20,
+    fontSize: 18,
+  },
+  formula: {
+    fontFamily: fonts.body,
+    fontSize: 12,
+    color: colors.textDim,
+    lineHeight: 17,
   },
   disclaimer: {
     fontFamily: fonts.bodyMedium,

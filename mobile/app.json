@@ -50,7 +50,10 @@
             "usesCleartextTraffic": true
           }
         }
-      ]
+      ],
+      "expo-font",
+      "expo-sqlite",
+      "expo-sharing"
     ]
   }
 }

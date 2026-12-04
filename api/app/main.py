@@ -10,11 +10,16 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.scoring import (
     asymmetry_score,
-    composite_from_scores,
+    horizon_composites,
     risk_score,
     valuation_score,
 )
-from app.yahoo import fetch_ticker_payload, normalize_ticker, search_tickers
+from app.yahoo import (
+    fetch_chart_history,
+    fetch_ticker_payload,
+    normalize_ticker,
+    search_tickers,
+)
 
 app = FastAPI(title="Lyvee Invest API", version="0.1.0")
 
@@ -54,10 +59,15 @@ async def snapshot(ticker: str = Query(..., min_length=1)) -> dict[str, Any]:
 
 
 @app.get("/api/analyze")
-async def analyze(ticker: str = Query(..., min_length=1)) -> dict[str, Any]:
+async def analyze(
+    ticker: str = Query(..., min_length=1),
+    refresh: bool = Query(False, description="Skip in-memory Yahoo cache"),
+) -> dict[str, Any]:
     """Fetch Yahoo data and return snapshot + ASYM / VAL / RISK + composite."""
     symbol = normalize_ticker(ticker)
-    payload = await asyncio.to_thread(fetch_ticker_payload, symbol)
+    payload = await asyncio.to_thread(
+        fetch_ticker_payload, symbol, bypass_cache=refresh
+    )
     if not payload.get("ok"):
         raise HTTPException(status_code=404, detail=payload.get("error", "Not found"))
 
@@ -65,7 +75,7 @@ async def analyze(ticker: str = Query(..., min_length=1)) -> dict[str, Any]:
     asym = asymmetry_score(info)
     val = valuation_score(info)
     risk = risk_score(info)
-    composite = composite_from_scores(asym["score"], val["score"], risk["score"])
+    composite = horizon_composites(asym, val, risk)
 
     return {
         "ticker": payload["ticker"],
@@ -76,4 +86,33 @@ async def analyze(ticker: str = Query(..., min_length=1)) -> dict[str, Any]:
             "risk": risk,
         },
         "composite": composite,
+    }
+
+
+@app.get("/api/chart")
+async def chart(
+    ticker: str = Query(..., min_length=1),
+    range_key: str = Query(
+        "1m",
+        alias="range",
+        description="1d | 1w | 1m | 3m | 1y | 5y | all",
+    ),
+    refresh: bool = Query(False, description="Skip in-memory Yahoo chart cache"),
+) -> dict[str, Any]:
+    """Close-price history for the ticker page chart."""
+    symbol = normalize_ticker(ticker)
+    payload = await asyncio.to_thread(
+        fetch_chart_history, symbol, range_key, bypass_cache=refresh
+    )
+    if not payload.get("ok"):
+        raise HTTPException(status_code=404, detail=payload.get("error", "Not found"))
+    return {
+        "ticker": payload["ticker"],
+        "range": payload["range"],
+        "currency": payload.get("currency", "USD"),
+        "points": payload["points"],
+        "first": payload["first"],
+        "last": payload["last"],
+        "change": payload["change"],
+        "change_pct": payload["change_pct"],
     }

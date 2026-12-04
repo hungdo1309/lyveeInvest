@@ -30,7 +30,6 @@ export function SnapshotStrip({ snapshot }: Props) {
       : '—';
 
   const cells: Cell[] = [
-    { key: 'price', label: 'Price', value: snapshot.price_display ?? '—' },
     { key: 'range', label: '52W Range', value: rangeValue, accent: rangeAccent },
     { key: 'marketCap', label: 'Market Cap', value: snapshot.market_cap_display ?? '—' },
     { key: 'forwardPe', label: 'Forward P/E', value: snapshot.forward_pe_display ?? '—' },

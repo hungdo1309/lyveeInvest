@@ -11,12 +11,27 @@ import yfinance as yf
 # In-process TTL caches: cut repeat Yahoo calls (retries, re-opens, typing).
 _TICKER_TTL_S = 120.0
 _SEARCH_TTL_S = 60.0
+_CHART_TTL_S = 120.0
 _TICKER_CACHE_MAX = 128
 _SEARCH_CACHE_MAX = 64
+_CHART_CACHE_MAX = 96
 
 _lock = threading.Lock()
 _ticker_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 _search_cache: dict[tuple[str, int], tuple[float, list[dict[str, Any]]]] = {}
+_chart_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+
+# Robinhood-style ranges → yfinance period/interval.
+_CHART_RANGES: dict[str, tuple[str, str]] = {
+    "1d": ("1d", "5m"),
+    "1w": ("5d", "30m"),
+    "1m": ("1mo", "1d"),
+    "3m": ("3mo", "1d"),
+    "1y": ("1y", "1d"),
+    "5y": ("5y", "1wk"),
+    # Full Yahoo history; weekly bars keep SVG point count sane.
+    "all": ("max", "1wk"),
+}
 
 
 def normalize_ticker(raw: str) -> str:
@@ -144,15 +159,16 @@ def _slim_info(info: dict[str, Any]) -> dict[str, Any]:
     return slim
 
 
-def fetch_ticker_payload(ticker: str) -> dict[str, Any]:
+def fetch_ticker_payload(ticker: str, *, bypass_cache: bool = False) -> dict[str, Any]:
     symbol = normalize_ticker(ticker)
     if not symbol:
         return {"ok": False, "error": "Enter a ticker symbol.", "ticker": ticker}
 
-    with _lock:
-        cached = _cache_get(_ticker_cache, symbol, _TICKER_TTL_S)
-        if cached is not None:
-            return cached
+    if not bypass_cache:
+        with _lock:
+            cached = _cache_get(_ticker_cache, symbol, _TICKER_TTL_S)
+            if cached is not None:
+                return cached
 
     stock = yf.Ticker(symbol)
     # Skip complementary timeseries fetch (trailingPegRatio). Scoring uses pegRatio.
@@ -238,4 +254,92 @@ def fetch_ticker_payload(ticker: str) -> dict[str, Any]:
 
     with _lock:
         _cache_set(_ticker_cache, symbol, payload, _TICKER_TTL_S, _TICKER_CACHE_MAX)
+    return payload
+
+
+def fetch_chart_history(
+    ticker: str,
+    range_key: str = "1m",
+    *,
+    bypass_cache: bool = False,
+) -> dict[str, Any]:
+    """Return close-price series for a simple sparkline-style chart."""
+    symbol = normalize_ticker(ticker)
+    if not symbol:
+        return {"ok": False, "error": "Enter a ticker symbol.", "ticker": ticker}
+
+    key = range_key.strip().lower()
+    if key not in _CHART_RANGES:
+        return {
+            "ok": False,
+            "error": f"Unsupported range “{range_key}”.",
+            "ticker": symbol,
+        }
+
+    cache_key = (symbol, key)
+    if not bypass_cache:
+        with _lock:
+            cached = _cache_get(_chart_cache, cache_key, _CHART_TTL_S)
+            if cached is not None:
+                return cached
+
+    period, interval = _CHART_RANGES[key]
+    stock = yf.Ticker(symbol)
+    try:
+        frame = stock.history(period=period, interval=interval, auto_adjust=True)
+    except Exception as exc:  # noqa: BLE001 — surface Yahoo failures cleanly
+        return {
+            "ok": False,
+            "error": f"Could not load chart data ({exc}).",
+            "ticker": symbol,
+        }
+
+    if frame is None or frame.empty or "Close" not in frame.columns:
+        return {
+            "ok": False,
+            "error": f"No chart data for “{symbol}”.",
+            "ticker": symbol,
+        }
+
+    points: list[dict[str, Any]] = []
+    for ts, row in frame.iterrows():
+        close = row.get("Close")
+        try:
+            price = float(close)
+        except (TypeError, ValueError):
+            continue
+        if price != price:  # NaN
+            continue
+        # pandas Timestamp → ms epoch
+        try:
+            t_ms = int(ts.timestamp() * 1000)
+        except Exception:
+            continue
+        points.append({"t": t_ms, "close": round(price, 4)})
+
+    if len(points) < 2:
+        return {
+            "ok": False,
+            "error": f"Not enough chart points for “{symbol}”.",
+            "ticker": symbol,
+        }
+
+    first = points[0]["close"]
+    last = points[-1]["close"]
+    change = last - first
+    change_pct = (change / first * 100.0) if first else 0.0
+
+    payload = {
+        "ok": True,
+        "ticker": symbol,
+        "range": key,
+        "currency": "USD",
+        "points": points,
+        "first": first,
+        "last": last,
+        "change": round(change, 4),
+        "change_pct": round(change_pct, 4),
+    }
+    with _lock:
+        _cache_set(_chart_cache, cache_key, payload, _CHART_TTL_S, _CHART_CACHE_MAX)
     return payload

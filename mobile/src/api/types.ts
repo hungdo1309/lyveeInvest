@@ -1,10 +1,14 @@
 export type MetricRow = {
   label: string;
   value: string;
+  horizons?: Array<'short' | 'long'>;
+  component?: number;
 };
 
 export type ScoreBlock = {
   score: number;
+  short_term: number;
+  long_term: number;
   label: string;
   title: string;
   description: string;
@@ -37,6 +41,13 @@ export type Snapshot = {
   beta: number | null;
 };
 
+export type HorizonComposite = {
+  score: number;
+  verdict: string;
+  blurb: string;
+  formula: string;
+};
+
 export type AnalyzeResponse = {
   ticker: string;
   snapshot: Snapshot;
@@ -45,11 +56,9 @@ export type AnalyzeResponse = {
     valuation: ScoreBlock;
     risk: ScoreBlock;
   };
-  composite: {
-    score: number;
-    verdict: string;
-    blurb: string;
-    formula: string;
+  composite: HorizonComposite & {
+    short_term: HorizonComposite;
+    long_term: HorizonComposite;
   };
 };
 

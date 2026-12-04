@@ -60,11 +60,32 @@ api/          FastAPI + yfinance + scoring
 mobile/       Expo app
 ```
 
+## Deploy API for testing (Render free)
+
+1. Push this repo to GitHub (already: `hungdo1309/lyveeInvest`).
+2. Render → **New Web Service** → connect the repo.
+3. Settings:
+   - **Root Directory:** `api`
+   - **Runtime:** Docker (uses `api/Dockerfile`)
+   - **Instance:** Free
+   - **Health check path:** `/api/health`
+4. After deploy, open `https://YOUR-SERVICE.onrender.com/api/health`.
+5. Point the phone at it in `mobile/.env`:
+
+```bash
+EXPO_PUBLIC_API_URL=https://YOUR-SERVICE.onrender.com
+```
+
+Then `cd mobile && npx expo start --tunnel --clear` and open in Expo Go.
+
+Free services sleep after ~15 minutes idle; the next request can take about a minute to wake.
+
 ## Cost & performance notes
 
-- API caches Yahoo ticker payloads (~2 min) and search (~1 min) in memory
+- API caches Yahoo ticker payloads (~2 min), search (~1 min), and charts (~2 min) in memory
 - Search requests news/lists are disabled; complementary PEG fetch skipped
 - Mobile aborts stale fetches, debounces search (450 ms, min 2 chars), and caches recent results
+- Portfolio holdings stay on-device (SQLite); CSV export/import for backup
 - Header uses a small `logo-96.png` instead of the full 1024 app icon
 
-Bundle ID placeholder: `com.lyveeinvest.app` (change before store submit).
+Bundle ID: `com.lyveeinvest.app` (change before store submit if needed).

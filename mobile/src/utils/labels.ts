@@ -60,4 +60,4 @@ export function expandMetricLabel(label: string): string {
 }
 
 export const FORMULA_PLAIN =
-  '(Asymmetry + Valuation + (10 - Risk)) / 3';
+  'Short & long each: (Asymmetry + Valuation + (10 - Risk)) / 3';

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text } from 'react-native';
-import { colors, fonts, space } from '../theme/colors';
+import { colors, fonts } from '../theme/colors';
 
 type Props = {
   onPress: () => void;
@@ -12,10 +12,10 @@ export function OtherAppsLink({ onPress }: Props) {
       onPress={onPress}
       style={({ pressed }) => [styles.link, pressed && styles.linkPressed]}
       accessibilityRole="link"
-      accessibilityLabel="Check out my other apps"
+      accessibilityLabel="My other apps"
       testID="other-apps-link"
     >
-      <Text style={styles.text}>Check out my other apps</Text>
+      <Text style={styles.text}>My other apps</Text>
       <Text style={styles.chevron}>›</Text>
     </Pressable>
   );
@@ -27,7 +27,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     alignSelf: 'flex-start',
     gap: 4,
-    marginBottom: space.sm,
     paddingVertical: 0,
   },
   linkPressed: {

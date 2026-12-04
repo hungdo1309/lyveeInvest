@@ -4,6 +4,7 @@ import {
   Image,
   Keyboard,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -37,6 +38,13 @@ import { OtherAppsLink } from './src/components/OtherAppsLink';
 import { OtherAppsScreen } from './src/components/OtherAppsScreen';
 import { HelpLink } from './src/components/HelpLink';
 import { HelpScreen } from './src/components/HelpScreen';
+import { PortfolioLink } from './src/components/PortfolioLink';
+import { PortfolioOverviewScreen } from './src/components/PortfolioOverviewScreen';
+import { PortfolioHoldingsScreen } from './src/components/PortfolioHoldingsScreen';
+import { PriceChart } from './src/components/PriceChart';
+import { formatMoney, formatShares, holdingValue } from './src/portfolio/math';
+import { loadHoldings } from './src/portfolio/storage';
+import type { Holding, HoldingsPrefill } from './src/portfolio/types';
 import { colors, fonts, radius, space } from './src/theme/colors';
 import { sanitizeSearchQuery } from './src/utils/ticker';
 
@@ -44,6 +52,8 @@ const SEARCH_DEBOUNCE_MS = 450;
 const SEARCH_MIN_CHARS = 2;
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
+
+const FONT_WAIT_MS = 4000;
 
 export default function App() {
   const [fontsLoaded] = useFonts({
@@ -54,6 +64,7 @@ export default function App() {
     JetBrainsMono_400Regular,
     JetBrainsMono_700Bold,
   });
+  const [fontWaitDone, setFontWaitDone] = useState(false);
 
   const [query, setQuery] = useState('');
   const [focused, setFocused] = useState(false);
@@ -63,38 +74,115 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<AnalyzeResponse | null>(null);
-  const [screen, setScreen] = useState<'home' | 'other-apps' | 'help'>('home');
+  const [refreshing, setRefreshing] = useState(false);
+  const [chartNonce, setChartNonce] = useState(0);
+  const [chartScrubbing, setChartScrubbing] = useState(false);
+  const [holdingDraft, setHoldingDraft] = useState<HoldingsPrefill | null>(
+    null,
+  );
+  const [ownedHolding, setOwnedHolding] = useState<Holding | null>(null);
+  const [holdingsReturn, setHoldingsReturn] = useState<'home' | 'portfolio'>(
+    'portfolio',
+  );
+  const [screen, setScreen] = useState<
+    'home' | 'other-apps' | 'help' | 'portfolio' | 'portfolio-edit'
+  >('home');
+
+  useEffect(() => {
+    if (screen !== 'home') setChartScrubbing(false);
+  }, [screen]);
+
+  useEffect(() => {
+    if (screen !== 'home' || !data?.ticker) {
+      if (!data?.ticker) setOwnedHolding(null);
+      return;
+    }
+    let alive = true;
+    const symbol = data.ticker.toUpperCase();
+    void loadHoldings().then((rows) => {
+      if (!alive) return;
+      setOwnedHolding(
+        rows.find((row) => row.symbol.toUpperCase() === symbol) ?? null,
+      );
+    });
+    return () => {
+      alive = false;
+    };
+  }, [screen, data?.ticker]);
   const searchAbort = useRef<AbortController | null>(null);
   const analyzeAbort = useRef<AbortController | null>(null);
 
+  // Don't block forever if font loading stalls on device
   useEffect(() => {
-    if (fontsLoaded) {
+    const t = setTimeout(() => setFontWaitDone(true), FONT_WAIT_MS);
+    return () => clearTimeout(t);
+  }, []);
+
+  useEffect(() => {
+    if (fontsLoaded || fontWaitDone) {
       void SplashScreen.hideAsync().catch(() => undefined);
     }
-  }, [fontsLoaded]);
+  }, [fontsLoaded, fontWaitDone]);
 
-  const runAnalyze = useCallback(async (symbol: string) => {
-    analyzeAbort.current?.abort();
-    const controller = new AbortController();
-    analyzeAbort.current = controller;
-    setLoading(true);
-    setError(null);
-    setSuggestions([]);
-    try {
-      const result = await analyzeTicker(symbol, controller.signal);
-      if (controller.signal.aborted) return;
-      setData(result);
-    } catch (err) {
-      if (controller.signal.aborted) return;
-      if (err instanceof Error && err.name === 'AbortError') return;
-      setData(null);
-      setError(err instanceof Error ? err.message : 'Something went wrong');
-    } finally {
-      if (!controller.signal.aborted) {
-        setLoading(false);
+  const runAnalyze = useCallback(
+    async (symbol: string, options?: { refresh?: boolean; silent?: boolean }) => {
+      const silent = options?.silent === true;
+      const refresh = options?.refresh === true;
+      analyzeAbort.current?.abort();
+      const controller = new AbortController();
+      analyzeAbort.current = controller;
+      if (silent) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+        setSuggestions([]);
       }
-    }
-  }, []);
+      setError(null);
+      try {
+        const result = await analyzeTicker(symbol, controller.signal, { refresh });
+        if (controller.signal.aborted) return;
+        setData(result);
+        if (refresh) setChartNonce((n) => n + 1);
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        if (err instanceof Error && err.name === 'AbortError') return;
+        if (!silent) {
+          setData(null);
+        }
+        setError(err instanceof Error ? err.message : 'Something went wrong');
+      } finally {
+        if (!controller.signal.aborted) {
+          if (silent) {
+            setRefreshing(false);
+          } else {
+            setLoading(false);
+          }
+        }
+      }
+    },
+    [],
+  );
+
+  const onPullRefresh = useCallback(() => {
+    if (!selectedSymbol || loading || refreshing) return;
+    void runAnalyze(selectedSymbol, { refresh: true, silent: true });
+  }, [loading, refreshing, runAnalyze, selectedSymbol]);
+
+  const openTickerFromPortfolio = useCallback(
+    (symbol: string) => {
+      const ticker = symbol.trim().toUpperCase();
+      if (!ticker) return;
+      Keyboard.dismiss();
+      searchAbort.current?.abort();
+      setScreen('home');
+      setQuery(ticker);
+      setSelectedSymbol(ticker);
+      setSuggestions([]);
+      setFocused(false);
+      void runAnalyze(ticker, { refresh: true });
+    },
+    [runAnalyze],
+  );
 
   const clearSearch = () => {
     searchAbort.current?.abort();
@@ -106,6 +194,7 @@ export default function App() {
     setSuggestions([]);
     setSearching(false);
     setLoading(false);
+    setRefreshing(false);
   };
 
   const onChangeQuery = (value: string) => {
@@ -130,6 +219,20 @@ export default function App() {
     setFocused(false);
     void runAnalyze(item.symbol);
   };
+
+  const onHoldingsFromResults = useCallback(() => {
+    if (!data) return;
+    Keyboard.dismiss();
+    setHoldingDraft({
+      symbol: data.ticker,
+      name: data.snapshot.name ?? data.ticker,
+      sector: data.snapshot.sector,
+      editingId: ownedHolding?.id ?? null,
+      shares: ownedHolding?.shares ?? null,
+    });
+    setHoldingsReturn('home');
+    setScreen('portfolio-edit');
+  }, [data, ownedHolding]);
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -165,7 +268,7 @@ export default function App() {
     };
   }, [query, selectedSymbol]);
 
-  if (!fontsLoaded) {
+  if (!fontsLoaded && !fontWaitDone) {
     return null;
   }
 
@@ -183,10 +286,46 @@ export default function App() {
           <OtherAppsScreen onBack={() => setScreen('home')} />
         ) : screen === 'help' ? (
           <HelpScreen onBack={() => setScreen('home')} />
+        ) : screen === 'portfolio' ? (
+          <PortfolioOverviewScreen
+            onBack={() => setScreen('home')}
+            onEdit={() => {
+              setHoldingDraft(null);
+              setHoldingsReturn('portfolio');
+              setScreen('portfolio-edit');
+            }}
+            onOpenTicker={openTickerFromPortfolio}
+          />
+        ) : screen === 'portfolio-edit' ? (
+          <PortfolioHoldingsScreen
+            onBack={() => {
+              setHoldingDraft(null);
+              setScreen(holdingsReturn);
+            }}
+            onDone={() => {
+              setHoldingDraft(null);
+              setScreen('portfolio');
+            }}
+            onOpenTicker={openTickerFromPortfolio}
+            initialPick={holdingDraft}
+            onConsumedInitialPick={() => setHoldingDraft(null)}
+          />
         ) : (
         <ScrollView
           contentContainerStyle={styles.scroll}
           keyboardShouldPersistTaps="handled"
+          scrollEnabled={!chartScrubbing}
+          refreshControl={
+            selectedSymbol ? (
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={onPullRefresh}
+                tintColor={colors.primary}
+                colors={[colors.primary]}
+                progressBackgroundColor={colors.surface}
+              />
+            ) : undefined
+          }
           testID="home-scroll"
         >
           <View style={styles.header}>
@@ -205,8 +344,11 @@ export default function App() {
             </View>
           </View>
 
-          <OtherAppsLink onPress={() => setScreen('other-apps')} />
-          <HelpLink onPress={() => setScreen('help')} />
+          <View style={styles.menuLinks}>
+            <PortfolioLink onPress={() => setScreen('portfolio')} />
+            <HelpLink onPress={() => setScreen('help')} />
+            <OtherAppsLink onPress={() => setScreen('other-apps')} />
+          </View>
 
           <View
             style={[styles.searchShell, focused && styles.searchShellFocused]}
@@ -306,18 +448,70 @@ export default function App() {
           {data && !error ? (
             <View style={styles.results}>
               <View style={styles.companyCard}>
-                <Text style={styles.tickerBadge}>{data.ticker}</Text>
-                {data.snapshot.name ? (
-                  <Text style={styles.companyName}>{data.snapshot.name}</Text>
-                ) : null}
-                {data.snapshot.sector_industry_display ? (
-                  <Text style={styles.companyMeta}>
-                    {data.snapshot.sector_industry_display}
-                  </Text>
-                ) : null}
+                <View style={styles.companyRow}>
+                  <View style={styles.companyCopy}>
+                    <Text style={styles.tickerBadge}>{data.ticker}</Text>
+                    {data.snapshot.name ? (
+                      <Text style={styles.companyName}>
+                        {data.snapshot.name}
+                      </Text>
+                    ) : null}
+                    {data.snapshot.sector_industry_display ? (
+                      <Text style={styles.companyMeta}>
+                        {data.snapshot.sector_industry_display}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <View style={styles.holdingActions}>
+                    <Pressable
+                      onPress={onHoldingsFromResults}
+                      style={({ pressed }) => [
+                        styles.addHoldingBtn,
+                        pressed && styles.addHoldingBtnPressed,
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        ownedHolding
+                          ? `Edit ${data.ticker} holdings`
+                          : `Add ${data.ticker} to holdings`
+                      }
+                      testID="add-holding-from-results"
+                    >
+                      <Text style={styles.addHoldingText}>
+                        {ownedHolding ? 'Edit holdings' : 'Add to holdings'}
+                      </Text>
+                    </Pressable>
+                    {ownedHolding ? (
+                      <View style={styles.ownedHolding} testID="owned-holding">
+                        <Text style={styles.ownedShares}>
+                          {formatShares(ownedHolding.shares)}
+                        </Text>
+                        <Text style={styles.ownedValue}>
+                          {formatMoney(
+                            holdingValue({
+                              ...ownedHolding,
+                              price:
+                                data.snapshot.price ?? ownedHolding.price,
+                            }),
+                          )}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                </View>
               </View>
 
-              <Text style={styles.sectionLabel}>Market snapshot</Text>
+              <Text style={styles.sectionLabel}>Price chart</Text>
+              <PriceChart
+                ticker={data.ticker}
+                currentPrice={data.snapshot.price}
+                refreshToken={chartNonce}
+                onScrubbingChange={setChartScrubbing}
+              />
+
+              <Text style={[styles.sectionLabel, styles.sectionSpaced]}>
+                Market snapshot
+              </Text>
               <SnapshotStrip snapshot={data.snapshot} />
 
               <Text style={[styles.sectionLabel, styles.sectionSpaced]}>
@@ -363,6 +557,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: space.md,
     marginBottom: space.sm,
+  },
+  menuLinks: {
+    gap: space.sm,
+    marginBottom: space.lg,
   },
   logo: {
     width: 48,
@@ -566,6 +764,15 @@ const styles = StyleSheet.create({
     padding: space.lg,
     marginBottom: space.lg,
   },
+  companyRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: space.md,
+  },
+  companyCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
   tickerBadge: {
     fontFamily: fonts.monoBold,
     fontSize: 28,
@@ -583,6 +790,41 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: colors.textDim,
     marginTop: 4,
+  },
+  holdingActions: {
+    alignItems: 'flex-end',
+    gap: 6,
+    maxWidth: '46%',
+  },
+  ownedHolding: {
+    alignItems: 'flex-end',
+    gap: 2,
+  },
+  ownedShares: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 12,
+    color: colors.textMuted,
+    textAlign: 'right',
+  },
+  ownedValue: {
+    fontFamily: fonts.monoBold,
+    fontSize: 13,
+    color: colors.primary,
+    textAlign: 'right',
+  },
+  addHoldingBtn: {
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: radius.sm,
+    backgroundColor: colors.primaryMuted,
+  },
+  addHoldingBtnPressed: {
+    opacity: 0.75,
+  },
+  addHoldingText: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 13,
+    color: colors.primary,
   },
   sectionLabel: {
     fontFamily: fonts.bodyMedium,
