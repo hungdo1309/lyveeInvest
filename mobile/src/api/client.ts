@@ -21,6 +21,10 @@ function defaultHost(): string {
 
 const API_BASE = (process.env.EXPO_PUBLIC_API_URL || defaultHost()).replace(/\/$/, '');
 
+/** Shown when Render (or similar) is cold-starting after idle. */
+export const API_WAKE_MESSAGE =
+  'Server is waking up — this can take about a minute. Pull to refresh or tap Try again.';
+
 export type ChartRange = '1d' | '1w' | '1m' | '3m' | '1y' | '5y' | 'all';
 
 export type ChartPoint = {
@@ -77,7 +81,32 @@ function writeCache<T>(
   cache.set(key, { expiresAt: Date.now() + ttlMs, value });
 }
 
+function looksLikeColdStart(status?: number, message?: string): boolean {
+  if (
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    status === 520 ||
+    status === 522 ||
+    status === 524
+  ) {
+    return true;
+  }
+  const text = (message ?? '').toLowerCase();
+  return (
+    text.includes('network request failed') ||
+    text.includes('failed to fetch') ||
+    text.includes('network error') ||
+    text.includes('timed out') ||
+    text.includes('timeout') ||
+    text.includes('temporarily unavailable')
+  );
+}
+
 async function readError(response: Response): Promise<string> {
+  if (looksLikeColdStart(response.status)) {
+    return API_WAKE_MESSAGE;
+  }
   let detail = `Request failed (${response.status})`;
   try {
     const body = await response.json();
@@ -90,6 +119,21 @@ async function readError(response: Response): Promise<string> {
   return detail;
 }
 
+async function apiFetch(url: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw err;
+    }
+    const message = err instanceof Error ? err.message : String(err);
+    if (looksLikeColdStart(undefined, message)) {
+      throw new Error(API_WAKE_MESSAGE);
+    }
+    throw err instanceof Error ? err : new Error(message);
+  }
+}
+
 export async function searchTickers(
   query: string,
   signal?: AbortSignal,
@@ -99,7 +143,7 @@ export async function searchTickers(
   if (cached) return cached;
 
   const url = `${API_BASE}/api/search?q=${encodeURIComponent(query)}&limit=10`;
-  const response = await fetch(url, { signal });
+  const response = await apiFetch(url, { signal });
   if (!response.ok) {
     throw new Error(await readError(response));
   }
@@ -114,7 +158,7 @@ export async function fetchSnapshot(
   signal?: AbortSignal,
 ): Promise<SnapshotResponse> {
   const url = `${API_BASE}/api/snapshot?ticker=${encodeURIComponent(ticker)}`;
-  const response = await fetch(url, { signal });
+  const response = await apiFetch(url, { signal });
   if (!response.ok) {
     throw new Error(await readError(response));
   }
@@ -140,7 +184,7 @@ export async function fetchChart(
   const params = new URLSearchParams({ ticker: symbol, range });
   if (refresh) params.set('refresh', 'true');
   const url = `${API_BASE}/api/chart?${params.toString()}`;
-  const response = await fetch(url, { signal });
+  const response = await apiFetch(url, { signal });
   if (!response.ok) {
     throw new Error(await readError(response));
   }
@@ -166,7 +210,7 @@ export async function analyzeTicker(
   const params = new URLSearchParams({ ticker });
   if (refresh) params.set('refresh', 'true');
   const url = `${API_BASE}/api/analyze?${params.toString()}`;
-  const response = await fetch(url, { signal });
+  const response = await apiFetch(url, { signal });
   if (!response.ok) {
     throw new Error(await readError(response));
   }

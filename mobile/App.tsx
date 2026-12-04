@@ -28,7 +28,11 @@ import {
   JetBrainsMono_700Bold,
 } from '@expo-google-fonts/jetbrains-mono';
 
-import { analyzeTicker, searchTickers } from './src/api/client';
+import {
+  API_WAKE_MESSAGE,
+  analyzeTicker,
+  searchTickers,
+} from './src/api/client';
 import type { AnalyzeResponse, SearchResult } from './src/api/types';
 import { SnapshotStrip } from './src/components/SnapshotStrip';
 import { ScoreCard } from './src/components/ScoreCard';
@@ -420,7 +424,11 @@ export default function App() {
 
           {error ? (
             <View style={styles.errorBox} testID="error-state">
-              <Text style={styles.errorTitle}>Couldn’t load data</Text>
+              <Text style={styles.errorTitle}>
+                {error === API_WAKE_MESSAGE
+                  ? 'Server waking up'
+                  : 'Couldn’t load data'}
+              </Text>
               <Text style={styles.errorText}>{error}</Text>
               <Pressable
                 onPress={() => selectedSymbol && void runAnalyze(selectedSymbol)}
