@@ -101,7 +101,7 @@ async def analyze(
             detail=f"Scoring failed ({type(exc).__name__}).",
         ) from exc
 
-    return {
+    out: dict[str, Any] = {
         "ticker": payload["ticker"],
         "snapshot": payload["snapshot"],
         "scores": {
@@ -111,6 +111,12 @@ async def analyze(
         },
         "composite": composite,
     }
+    # Temporary: surface Yahoo quote failure details while diagnosing Render 401s.
+    if payload.get("warning"):
+        out["warning"] = payload["warning"]
+    if payload.get("yahoo_diag"):
+        out["yahoo_diag"] = payload["yahoo_diag"]
+    return out
 
 
 @app.get("/api/chart")

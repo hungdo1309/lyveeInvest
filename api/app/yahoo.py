@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from typing import Any
 
 import yfinance as yf
+
+_log = logging.getLogger("lyveeinvest.yahoo")
 
 # In-process TTL caches: cut repeat Yahoo calls (retries, re-opens, typing).
 _TICKER_TTL_S = 120.0
@@ -207,20 +210,72 @@ def _history_fallback(stock: yf.Ticker) -> dict[str, Any]:
     return out
 
 
-def _load_ticker_info(stock: yf.Ticker) -> tuple[dict[str, Any], str | None]:
+def _diagnose_yahoo_error(exc: BaseException) -> dict[str, Any]:
+    """Extract status/body/headers from Yahoo HTTP failures for Render logs."""
+    diag: dict[str, Any] = {
+        "type": type(exc).__name__,
+        "message": str(exc)[:500],
+    }
+    resp = getattr(exc, "response", None)
+    if resp is None and getattr(exc, "args", None) and len(exc.args) >= 3:
+        # curl_cffi: HTTPError(msg, code, response)
+        resp = exc.args[2]
+    if resp is None:
+        return diag
+
+    diag["status"] = getattr(resp, "status_code", None)
+    diag["reason"] = getattr(resp, "reason", None) or None
+    try:
+        text = getattr(resp, "text", None)
+        if text is None and hasattr(resp, "content"):
+            raw = resp.content
+            text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
+        diag["body"] = (text or "")[:1200]
+    except Exception as body_exc:  # noqa: BLE001
+        diag["body_error"] = f"{type(body_exc).__name__}: {body_exc}"
+    try:
+        headers = getattr(resp, "headers", None) or {}
+        # Keep a small allowlist — useful for crumb/cookie/block hints.
+        interesting = (
+            "www-authenticate",
+            "x-envoy-upstream-service-time",
+            "x-request-id",
+            "content-type",
+            "content-length",
+            "set-cookie",
+            "cache-control",
+        )
+        slim: dict[str, str] = {}
+        for key, val in headers.items():
+            lk = str(key).lower()
+            if lk in interesting or lk.startswith("x-yahoo") or lk.startswith("x-request"):
+                slim[str(key)] = str(val)[:200]
+        if slim:
+            diag["headers"] = slim
+    except Exception as hdr_exc:  # noqa: BLE001
+        diag["headers_error"] = f"{type(hdr_exc).__name__}: {hdr_exc}"
+    return diag
+
+
+def _load_ticker_info(
+    stock: yf.Ticker,
+) -> tuple[dict[str, Any], str | None, dict[str, Any] | None]:
     """
     Load quote fields for scoring/snapshot.
-    Returns (info, warning). Warning set when we had to use degraded fallbacks.
+    Returns (info, warning, yahoo_diag). Warning set when degraded fallbacks used.
     """
     warning: str | None = None
+    diag: dict[str, Any] | None = None
     info: dict[str, Any] = {}
 
     try:
         raw = stock.info or {}
         if isinstance(raw, dict) and raw:
             info = _slim_info(raw)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001
         info = {}
+        diag = _diagnose_yahoo_error(exc)
+        _log.warning("Yahoo stock.info failed: %s", diag)
 
     price = _f(info, "currentPrice", "regularMarketPrice", "previousClose")
     if price is None or (
@@ -229,6 +284,12 @@ def _load_ticker_info(stock: yf.Ticker) -> tuple[dict[str, Any], str | None]:
         # Cloud hosts (e.g. Render free) often get Yahoo quote/crumb failures
         # while history still works — fill gaps instead of 500'ing.
         warning = "yahoo_degraded"
+        if diag is None:
+            diag = {
+                "type": "EmptyInfo",
+                "message": "stock.info returned no usable quote fields",
+            }
+            _log.warning("Yahoo stock.info empty/unusable: %s", diag)
         for extra in (_fast_info_dict(stock), _history_fallback(stock)):
             for key, val in extra.items():
                 if key not in info or info.get(key) in (None, "", 0):
@@ -236,7 +297,7 @@ def _load_ticker_info(stock: yf.Ticker) -> tuple[dict[str, Any], str | None]:
         if not info.get("symbol"):
             info["symbol"] = stock.ticker
 
-    return info, warning
+    return info, warning, diag
 
 
 def fetch_ticker_payload(ticker: str, *, bypass_cache: bool = False) -> dict[str, Any]:
@@ -258,9 +319,11 @@ def fetch_ticker_payload(ticker: str, *, bypass_cache: bool = False) -> dict[str
         pass
 
     try:
-        info, warning = _load_ticker_info(stock)
+        info, warning, yahoo_diag = _load_ticker_info(stock)
         info = _slim_info(info)
     except Exception as exc:  # noqa: BLE001 — surface Yahoo/cloud failures cleanly
+        diag = _diagnose_yahoo_error(exc)
+        _log.warning("Yahoo fetch_ticker_payload failed: %s", diag)
         return {
             "ok": False,
             "error": (
@@ -268,6 +331,7 @@ def fetch_ticker_payload(ticker: str, *, bypass_cache: bool = False) -> dict[str
                 f"({type(exc).__name__}). Try again in a minute."
             ),
             "ticker": symbol,
+            "yahoo_diag": diag,
         }
 
     price = _f(info, "currentPrice", "regularMarketPrice", "previousClose")
@@ -345,6 +409,7 @@ def fetch_ticker_payload(ticker: str, *, bypass_cache: bool = False) -> dict[str
         "snapshot": snapshot,
         "raw": info,
         "warning": warning,
+        "yahoo_diag": yahoo_diag,
     }
 
     with _lock:
