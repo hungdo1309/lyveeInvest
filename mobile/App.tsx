@@ -29,8 +29,11 @@ import {
 } from '@expo-google-fonts/jetbrains-mono';
 
 import {
+  API_WAKE_LINES,
   API_WAKE_MESSAGE,
   analyzeTicker,
+  ensureApiAwake,
+  isApiWakeError,
   searchTickers,
 } from './src/api/client';
 import type { AnalyzeResponse, SearchResult } from './src/api/types';
@@ -91,10 +94,44 @@ export default function App() {
   const [screen, setScreen] = useState<
     'home' | 'other-apps' | 'help' | 'portfolio' | 'portfolio-edit'
   >('home');
+  const [apiReady, setApiReady] = useState(false);
+  const [showWakeUi, setShowWakeUi] = useState(false);
+  const [wakeLineIndex, setWakeLineIndex] = useState(0);
 
   useEffect(() => {
     if (screen !== 'home') setChartScrubbing(false);
   }, [screen]);
+
+  // Wake Render only if sleeping. If already up, skip the fun spinner and open home.
+  useEffect(() => {
+    const controller = new AbortController();
+    const slowTimer = setTimeout(() => {
+      if (!controller.signal.aborted) setShowWakeUi(true);
+    }, 400);
+    void ensureApiAwake(controller.signal)
+      .catch((err) => {
+        if (err instanceof Error && err.name === 'AbortError') return;
+      })
+      .finally(() => {
+        clearTimeout(slowTimer);
+        if (!controller.signal.aborted) {
+          setShowWakeUi(false);
+          setApiReady(true);
+        }
+      });
+    return () => {
+      clearTimeout(slowTimer);
+      controller.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    if ((!showWakeUi || apiReady) && !loading) return;
+    const timer = setInterval(() => {
+      setWakeLineIndex((i) => (i + 1) % API_WAKE_LINES.length);
+    }, 2800);
+    return () => clearInterval(timer);
+  }, [showWakeUi, apiReady, loading]);
 
   useEffect(() => {
     if (screen !== 'home' || !data?.ticker) {
@@ -143,6 +180,9 @@ export default function App() {
       }
       setError(null);
       try {
+        // If the host fell asleep mid-session, wake it instead of flashing an error.
+        await ensureApiAwake(controller.signal);
+        if (controller.signal.aborted) return;
         const result = await analyzeTicker(symbol, controller.signal, { refresh });
         if (controller.signal.aborted) return;
         setData(result);
@@ -150,10 +190,12 @@ export default function App() {
       } catch (err) {
         if (controller.signal.aborted) return;
         if (err instanceof Error && err.name === 'AbortError') return;
+        const message =
+          err instanceof Error ? err.message : 'Something went wrong';
         if (!silent) {
           setData(null);
         }
-        setError(err instanceof Error ? err.message : 'Something went wrong');
+        setError(isApiWakeError(message) ? API_WAKE_MESSAGE : message);
       } finally {
         if (!controller.signal.aborted) {
           if (silent) {
@@ -281,12 +323,29 @@ export default function App() {
     query.trim().length >= SEARCH_MIN_CHARS &&
     (searching || suggestions.length > 0);
   const showEmptyState = !query.trim() && !data && !loading && !error;
+  const wakeCopy = API_WAKE_LINES[wakeLineIndex] ?? API_WAKE_LINES[0];
+  // Only block with the fun spinner when the host is actually slow/cold.
+  const blockingOnWake = showWakeUi && !apiReady;
 
   return (
     <SafeAreaProvider>
       <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
         <StatusBar style="light" />
-        {screen === 'other-apps' ? (
+        {blockingOnWake ? (
+          <View style={styles.wakeScreen} testID="api-wake-screen">
+            <Image
+              source={require('./assets/logo-96.png')}
+              style={styles.wakeLogo}
+              resizeMode="cover"
+            />
+            <ActivityIndicator color={colors.primary} size="large" />
+            <Text style={styles.wakeTitle}>Getting fresh market data</Text>
+            <Text style={styles.wakeLine}>{wakeCopy}</Text>
+            <Text style={styles.wakeHint}>
+              Finnhub & Yahoo Finance · usually under a minute on free hosting
+            </Text>
+          </View>
+        ) : screen === 'other-apps' ? (
           <OtherAppsScreen onBack={() => setScreen('home')} />
         ) : screen === 'help' ? (
           <HelpScreen onBack={() => setScreen('home')} />
@@ -343,7 +402,9 @@ export default function App() {
               <Text style={styles.appName}>LyveeInvest Analyzer</Text>
               <View style={styles.sourceRow}>
                 <View style={styles.sourceDot} />
-                <Text style={styles.sourceText}>Market Data from Yahoo Finance</Text>
+                <Text style={styles.sourceText}>
+                  Market data from Finnhub & Yahoo Finance
+                </Text>
               </View>
             </View>
           </View>
@@ -417,18 +478,31 @@ export default function App() {
               <ActivityIndicator color={colors.primary} />
               <View style={styles.statusCopy}>
                 <Text style={styles.statusTitle}>Loading analysis</Text>
-                <Text style={styles.statusText}>Pulling Yahoo market data…</Text>
+                <Text style={styles.statusText}>{wakeCopy}</Text>
               </View>
             </View>
           ) : null}
 
-          {error ? (
+          {error && isApiWakeError(error) ? (
+            <View style={styles.statusBox} testID="wake-retry-state">
+              <ActivityIndicator color={colors.primary} />
+              <View style={styles.statusCopy}>
+                <Text style={styles.statusTitle}>Refreshing market data</Text>
+                <Text style={styles.statusText}>{wakeCopy}</Text>
+              </View>
+              <Pressable
+                onPress={() => selectedSymbol && void runAnalyze(selectedSymbol)}
+                style={styles.retryBtn}
+                testID="retry-button"
+              >
+                <Text style={styles.retryText}>Try again</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          {error && !isApiWakeError(error) ? (
             <View style={styles.errorBox} testID="error-state">
-              <Text style={styles.errorTitle}>
-                {error === API_WAKE_MESSAGE
-                  ? 'Server waking up'
-                  : 'Couldn’t load data'}
-              </Text>
+              <Text style={styles.errorTitle}>Couldn’t load data</Text>
               <Text style={styles.errorText}>{error}</Text>
               <Pressable
                 onPress={() => selectedSymbol && void runAnalyze(selectedSymbol)}
@@ -555,6 +629,41 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.background,
   },
+  wakeScreen: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: space.xl,
+    gap: space.md,
+  },
+  wakeLogo: {
+    width: 72,
+    height: 72,
+    borderRadius: radius.md,
+    marginBottom: space.sm,
+  },
+  wakeTitle: {
+    fontFamily: fonts.displayBold,
+    fontSize: 22,
+    color: colors.text,
+    textAlign: 'center',
+    letterSpacing: -0.3,
+  },
+  wakeLine: {
+    fontFamily: fonts.body,
+    fontSize: 15,
+    color: colors.textMuted,
+    textAlign: 'center',
+    lineHeight: 22,
+    minHeight: 44,
+  },
+  wakeHint: {
+    fontFamily: fonts.body,
+    fontSize: 12,
+    color: colors.textDim,
+    textAlign: 'center',
+    marginTop: space.sm,
+  },
   scroll: {
     paddingHorizontal: space.lg,
     paddingTop: space.lg,
@@ -599,8 +708,9 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primary,
   },
   sourceText: {
+    flex: 1,
     fontFamily: fonts.body,
-    fontSize: 13,
+    fontSize: 12,
     color: colors.textMuted,
   },
   searchShell: {

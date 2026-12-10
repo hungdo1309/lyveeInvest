@@ -99,7 +99,8 @@ export function VerdictPanel({ data }: Props) {
       </Text>
 
       <Text style={styles.disclaimer}>
-        Not investment advice · Rule-based scores and for research only
+        Not investment advice · Rule-based scores for research only · Market
+        data from Finnhub & Yahoo Finance
       </Text>
     </View>
   );

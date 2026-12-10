@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LyveeInvest Store Screens</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500&family=JetBrains+Mono:wght@400;700&family=Outfit:wght@600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #050B14;
+      --surface: #0A121F;
+      --elevated: #0F1A2A;
+      --border: #1E293B;
+      --primary: #00C805;
+      --primary-muted: rgba(0, 200, 5, 0.12);
+      --risk: #EF4444;
+      --text: #F8FAFC;
+      --muted: #94A3B8;
+      --dim: #64748B;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #111;
+      font-family: "IBM Plex Sans", sans-serif;
+      color: var(--text);
+    }
+    .phone {
+      width: 1206px;
+      height: 2622px;
+      background: var(--bg);
+      overflow: hidden;
+      position: relative;
+      margin: 0 auto 40px;
+    }
+    .pad {
+      padding: 72px 48px 48px;
+    }
+    .status {
+      height: 72px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      padding: 0 48px 16px;
+      font-family: "IBM Plex Sans", sans-serif;
+      font-size: 28px;
+      font-weight: 500;
+      color: var(--text);
+    }
+    .status .right { letter-spacing: 1px; }
+    .header {
+      display: flex;
+      gap: 24px;
+      align-items: center;
+      margin-bottom: 36px;
+    }
+    .logo {
+      width: 96px;
+      height: 96px;
+      border-radius: 20px;
+      background: var(--primary-muted);
+      border: 2px solid var(--primary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: "JetBrains Mono", monospace;
+      font-weight: 700;
+      font-size: 32px;
+      color: var(--primary);
+    }
+    .app-name {
+      font-family: "Outfit", sans-serif;
+      font-weight: 700;
+      font-size: 40px;
+    }
+    .source {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-top: 10px;
+      color: var(--dim);
+      font-size: 24px;
+    }
+    .dot {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--primary);
+    }
+    .menu {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      margin-bottom: 36px;
+    }
+    .menu a {
+      color: var(--primary);
+      font-size: 28px;
+      font-weight: 500;
+      text-decoration: none;
+    }
+    .search {
+      border: 2px solid var(--border);
+      background: var(--surface);
+      border-radius: 20px;
+      padding: 28px 32px;
+      font-size: 30px;
+      color: var(--dim);
+      margin-bottom: 20px;
+    }
+    .helper {
+      color: var(--dim);
+      font-size: 26px;
+      margin-bottom: 80px;
+    }
+    .empty {
+      text-align: center;
+      margin-top: 120px;
+    }
+    .empty-icon {
+      width: 128px;
+      height: 128px;
+      margin: 0 auto 32px;
+      border-radius: 24px;
+      background: var(--primary-muted);
+      border: 2px solid var(--primary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: "JetBrains Mono", monospace;
+      font-weight: 700;
+      font-size: 40px;
+      color: var(--primary);
+    }
+    .empty h2 {
+      font-family: "Outfit", sans-serif;
+      font-size: 44px;
+      margin-bottom: 16px;
+    }
+    .empty p {
+      color: var(--muted);
+      font-size: 28px;
+      line-height: 1.45;
+      max-width: 720px;
+      margin: 0 auto;
+    }
+    .card {
+      background: var(--surface);
+      border: 2px solid var(--border);
+      border-radius: 24px;
+      padding: 32px;
+      margin-bottom: 28px;
+    }
+    .company {
+      display: flex;
+      justify-content: space-between;
+      gap: 24px;
+      align-items: flex-start;
+    }
+    .ticker {
+      font-family: "JetBrains Mono", monospace;
+      font-weight: 700;
+      font-size: 56px;
+      color: var(--primary);
+      letter-spacing: 2px;
+    }
+    .name { font-family: "Outfit", sans-serif; font-size: 36px; margin-top: 12px; }
+    .meta { color: var(--dim); font-size: 26px; margin-top: 8px; }
+    .btn {
+      background: var(--primary-muted);
+      color: var(--primary);
+      border-radius: 12px;
+      padding: 20px 24px;
+      font-size: 26px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .owned { text-align: right; margin-top: 12px; }
+    .owned .shares { color: var(--muted); font-size: 24px; }
+    .owned .value {
+      font-family: "JetBrains Mono", monospace;
+      font-weight: 700;
+      color: var(--primary);
+      font-size: 26px;
+      margin-top: 4px;
+    }
+    .section {
+      color: var(--muted);
+      font-size: 26px;
+      font-weight: 500;
+      margin: 8px 0 20px;
+    }
+    .price {
+      font-family: "JetBrains Mono", monospace;
+      font-weight: 700;
+      font-size: 56px;
+    }
+    .change {
+      font-family: "JetBrains Mono", monospace;
+      color: var(--primary);
+      font-size: 26px;
+      margin-top: 8px;
+      margin-bottom: 24px;
+    }
+    .chart {
+      height: 360px;
+      position: relative;
+      margin-bottom: 12px;
+    }
+    .chart svg { width: 100%; height: 100%; }
+    .ranges {
+      display: flex;
+      gap: 8px;
+      margin-top: 20px;
+    }
+    .range {
+      flex: 1;
+      text-align: center;
+      padding: 16px 0;
+      border-radius: 10px;
+      color: var(--dim);
+      font-size: 24px;
+      font-weight: 500;
+    }
+    .range.active {
+      background: var(--primary-muted);
+      color: var(--primary);
+    }
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .chip {
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 20px;
+      min-width: 30%;
+    }
+    .chip .label { color: var(--dim); font-size: 20px; }
+    .chip .val {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 24px;
+      margin-top: 6px;
+    }
+    .score-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 12px;
+    }
+    .score-code {
+      font-family: "JetBrains Mono", monospace;
+      color: var(--primary);
+      font-size: 22px;
+    }
+    .score-title {
+      font-family: "Outfit", sans-serif;
+      font-size: 34px;
+      margin-left: 12px;
+    }
+    .score-nums {
+      display: flex;
+      gap: 28px;
+      font-family: "JetBrains Mono", monospace;
+      font-weight: 700;
+      font-size: 40px;
+    }
+    .score-nums span small {
+      display: block;
+      font-size: 18px;
+      font-weight: 400;
+      color: var(--dim);
+      margin-bottom: 4px;
+    }
+    .blurb { color: var(--muted); font-size: 24px; line-height: 1.4; margin: 12px 0 16px; }
+    .metric {
+      display: flex;
+      justify-content: space-between;
+      padding: 12px 0;
+      border-top: 1px solid var(--border);
+      font-size: 24px;
+    }
+    .metric .k { color: var(--dim); }
+    .metric .v { font-family: "JetBrains Mono", monospace; }
+    .verdict-score {
+      font-family: "JetBrains Mono", monospace;
+      font-weight: 700;
+      font-size: 96px;
+      color: var(--primary);
+    }
+    .verdict-label {
+      font-family: "Outfit", sans-serif;
+      font-size: 44px;
+      margin: 8px 0 16px;
+    }
+    .formula {
+      font-family: "JetBrains Mono", monospace;
+      color: var(--dim);
+      font-size: 22px;
+      margin-bottom: 28px;
+    }
+    .horizons {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    .horizon h4 {
+      font-family: "Outfit", sans-serif;
+      font-size: 28px;
+      margin-bottom: 8px;
+    }
+    .horizon .n {
+      font-family: "JetBrains Mono", monospace;
+      font-weight: 700;
+      font-size: 48px;
+      color: var(--primary);
+    }
+    .horizon p { color: var(--muted); font-size: 22px; margin-top: 10px; line-height: 1.35; }
+    .help-link { color: var(--primary); font-size: 26px; margin-top: 28px; }
+    .portfolio-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      margin-bottom: 36px;
+    }
+    .portfolio-top h1 {
+      font-family: "Outfit", sans-serif;
+      font-size: 48px;
+    }
+    .total {
+      font-family: "JetBrains Mono", monospace;
+      font-weight: 700;
+      font-size: 56px;
+      margin-top: 12px;
+    }
+    .donut-wrap {
+      display: flex;
+      gap: 36px;
+      align-items: center;
+      margin-bottom: 36px;
+    }
+    .holding-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 22px 0;
+      border-top: 1px solid var(--border);
+    }
+    .holding-row .sym {
+      font-family: "JetBrains Mono", monospace;
+      font-weight: 700;
+      font-size: 30px;
+      color: var(--primary);
+    }
+    .holding-row .sub { color: var(--dim); font-size: 22px; margin-top: 4px; }
+    .holding-row .amt {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 28px;
+      text-align: right;
+    }
+    .sector {
+      margin-top: 12px;
+    }
+    .sector .label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 24px;
+      margin-bottom: 8px;
+    }
+    .bar {
+      height: 14px;
+      background: var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .bar > div {
+      height: 100%;
+      background: var(--primary);
+    }
+  </style>
+</head>
+<body>
+  <!-- 01 search -->
+  <section class="phone" id="01-search">
+    <div class="status"><span>9:41</span><span class="right">■■■</span></div>
+    <div class="pad">
+      <div class="header">
+        <div class="logo">LI</div>
+        <div>
+          <div class="app-name">LyveeInvest Analyzer</div>
+          <div class="source"><span class="dot"></span> Market data from Finnhub & Yahoo Finance</div>
+        </div>
+      </div>
+      <div class="menu">
+        <a>Portfolio ›</a>
+        <a>Help ›</a>
+        <a>My other apps ›</a>
+      </div>
+      <div class="search">Ticker or Name</div>
+      <div class="helper">Find a stock to get scores and a verdict</div>
+      <div class="empty">
+        <div class="empty-icon">LI</div>
+        <h2>Quick stock signal</h2>
+        <p>Search any ticker to see asymmetry, valuation, and risk scores — then a clear composite verdict.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 02 chart -->
+  <section class="phone" id="02-chart">
+    <div class="status"><span>9:41</span><span class="right">■■■</span></div>
+    <div class="pad">
+      <div class="card">
+        <div class="company">
+          <div>
+            <div class="ticker">AAPL</div>
+            <div class="name">Apple Inc.</div>
+            <div class="meta">Technology · Consumer Electronics</div>
+          </div>
+          <div>
+            <div class="btn">Edit holdings</div>
+            <div class="owned">
+              <div class="shares">25 shares</div>
+              <div class="value">$5,687.50</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="section">Price chart</div>
+      <div class="card">
+        <div class="price">$227.50</div>
+        <div class="change">+12.40 (+5.77%)</div>
+        <div class="chart">
+          <svg viewBox="0 0 1000 360" preserveAspectRatio="none">
+            <defs>
+              <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#00C805" stop-opacity="0.35"/>
+                <stop offset="100%" stop-color="#00C805" stop-opacity="0.02"/>
+              </linearGradient>
+            </defs>
+            <path d="M0,280 L80,260 L160,270 L240,220 L320,230 L400,180 L480,190 L560,140 L640,150 L720,110 L800,120 L880,80 L1000,70 L1000,360 L0,360 Z" fill="url(#g)"/>
+            <path d="M0,280 L80,260 L160,270 L240,220 L320,230 L400,180 L480,190 L560,140 L640,150 L720,110 L800,120 L880,80 L1000,70" fill="none" stroke="#00C805" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div class="ranges">
+          <div class="range">1D</div>
+          <div class="range">1W</div>
+          <div class="range active">1M</div>
+          <div class="range">3M</div>
+          <div class="range">1Y</div>
+          <div class="range">5Y</div>
+          <div class="range">ALL</div>
+        </div>
+      </div>
+      <div class="section">Market snapshot</div>
+      <div class="chips">
+        <div class="chip"><div class="label">52W Range</div><div class="val">164 – 260</div></div>
+        <div class="chip"><div class="label">Market Cap</div><div class="val">$3.4T</div></div>
+        <div class="chip"><div class="label">Fwd P/E</div><div class="val">28.1</div></div>
+        <div class="chip"><div class="label">Rev Growth</div><div class="val">+6.2%</div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 03 scores -->
+  <section class="phone" id="03-scores">
+    <div class="status"><span>9:41</span><span class="right">■■■</span></div>
+    <div class="pad">
+      <div class="section">Score breakdown</div>
+      <div class="card">
+        <div class="score-head">
+          <div><span class="score-code">01</span><span class="score-title">ASYM</span></div>
+          <div class="score-nums">
+            <span><small>Short</small>7.4</span>
+            <span><small>Long</small>6.8</span>
+          </div>
+        </div>
+        <div class="blurb">Near-term setup from range, trend, and upside vs risk.</div>
+        <div class="metric"><span class="k">52W range position</span><span class="v">62% of range</span></div>
+        <div class="metric"><span class="k">vs 200-day</span><span class="v">+4.2%</span></div>
+        <div class="metric"><span class="k">Analyst upside</span><span class="v">+8.1%</span></div>
+      </div>
+      <div class="card">
+        <div class="score-head">
+          <div><span class="score-code">02</span><span class="score-title">VAL</span></div>
+          <div class="score-nums">
+            <span><small>Short</small>5.9</span>
+            <span><small>Long</small>6.5</span>
+          </div>
+        </div>
+        <div class="blurb">Multiples and growth quality vs what the market is paying.</div>
+        <div class="metric"><span class="k">Forward P/E</span><span class="v">28.1</span></div>
+        <div class="metric"><span class="k">Revenue growth</span><span class="v">+6.2%</span></div>
+        <div class="metric"><span class="k">Dividend yield</span><span class="v">0.4%</span></div>
+      </div>
+      <div class="card">
+        <div class="score-head">
+          <div><span class="score-code">03</span><span class="score-title">RISK</span></div>
+          <div class="score-nums">
+            <span><small>Short</small>4.1</span>
+            <span><small>Long</small>3.8</span>
+          </div>
+        </div>
+        <div class="blurb">Lower is calmer. Beta and drawdown-style inputs.</div>
+        <div class="metric"><span class="k">Beta</span><span class="v">1.12</span></div>
+        <div class="metric"><span class="k">Volatility proxy</span><span class="v">Moderate</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 verdict -->
+  <section class="phone" id="04-verdict">
+    <div class="status"><span>9:41</span><span class="right">■■■</span></div>
+    <div class="pad">
+      <div class="section">Verdict</div>
+      <div class="card">
+        <div class="verdict-score">6.8</div>
+        <div class="verdict-label">Constructive</div>
+        <div class="formula">(ASYM + VAL + (10 − RISK)) / 3</div>
+        <div class="horizons">
+          <div class="card horizon" style="margin:0">
+            <h4>Short-term</h4>
+            <div class="n">6.9</div>
+            <p>Near-term setup from range, trend, multiples, and trading risk.</p>
+          </div>
+          <div class="card horizon" style="margin:0">
+            <h4>Long-term</h4>
+            <div class="n">6.7</div>
+            <p>Longer horizon leans on valuation quality and yearly range.</p>
+          </div>
+        </div>
+        <div class="help-link">How scores work ›</div>
+      </div>
+      <div class="card" style="margin-top:28px">
+        <div class="blurb" style="margin:0">
+          Scores are mechanical formulas on Finnhub & Yahoo market data—not AI prose and not investment advice. Open Help for every component.
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 05 portfolio -->
+  <section class="phone" id="05-portfolio">
+    <div class="status"><span>9:41</span><span class="right">■■■</span></div>
+    <div class="pad">
+      <div class="portfolio-top">
+        <div>
+          <h1>Portfolio</h1>
+          <div class="total">$48,230</div>
+          <div class="meta" style="margin-top:8px">4 positions · USD</div>
+        </div>
+        <div class="btn">Edit holdings</div>
+      </div>
+      <div class="donut-wrap">
+        <svg width="280" height="280" viewBox="0 0 120 120">
+          <circle cx="60" cy="60" r="40" fill="none" stroke="#1E293B" stroke-width="16"/>
+          <circle cx="60" cy="60" r="40" fill="none" stroke="#00C805" stroke-width="16"
+            stroke-dasharray="100 151" stroke-dashoffset="0" transform="rotate(-90 60 60)"/>
+          <circle cx="60" cy="60" r="40" fill="none" stroke="#38BDF8" stroke-width="16"
+            stroke-dasharray="55 196" stroke-dashoffset="-100" transform="rotate(-90 60 60)"/>
+          <circle cx="60" cy="60" r="40" fill="none" stroke="#A78BFA" stroke-width="16"
+            stroke-dasharray="40 211" stroke-dashoffset="-155" transform="rotate(-90 60 60)"/>
+          <circle cx="60" cy="60" r="40" fill="none" stroke="#F59E0B" stroke-width="16"
+            stroke-dasharray="56 195" stroke-dashoffset="-195" transform="rotate(-90 60 60)"/>
+        </svg>
+        <div style="flex:1">
+          <div class="holding-row" style="border:0;padding-top:0">
+            <div><div class="sym">AAPL</div><div class="sub">25 shares</div></div>
+            <div class="amt">$5,688</div>
+          </div>
+          <div class="holding-row">
+            <div><div class="sym">MSFT</div><div class="sub">12 shares</div></div>
+            <div class="amt">$5,040</div>
+          </div>
+          <div class="holding-row">
+            <div><div class="sym">NVDA</div><div class="sub">8 shares</div></div>
+            <div class="amt">$9,760</div>
+          </div>
+          <div class="holding-row">
+            <div><div class="sym">VOO</div><div class="sub">40 shares</div></div>
+            <div class="amt">$27,742</div>
+          </div>
+        </div>
+      </div>
+      <div class="section">Sector exposure</div>
+      <div class="card">
+        <div class="sector">
+          <div class="label"><span>Technology</span><span>42%</span></div>
+          <div class="bar"><div style="width:42%"></div></div>
+        </div>
+        <div class="sector" style="margin-top:22px">
+          <div class="label"><span>ETF / Broad market</span><span>58%</span></div>
+          <div class="bar"><div style="width:58%;background:#38BDF8"></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</body>
+</html>

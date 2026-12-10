@@ -23,7 +23,77 @@ const API_BASE = (process.env.EXPO_PUBLIC_API_URL || defaultHost()).replace(/\/$
 
 /** Shown when Render (or similar) is cold-starting after idle. */
 export const API_WAKE_MESSAGE =
-  'Server is waking up — this can take about a minute. Pull to refresh or tap Try again.';
+  'Refreshing with the latest from Finnhub & Yahoo Finance — hang tight a moment.';
+
+/** Rotating copy while the free API host wakes / first health check runs. */
+export const API_WAKE_LINES = [
+  'Warming up the market pipes…',
+  'Refreshing with Finnhub & Yahoo Finance…',
+  'Waking the data server (it naps on free tier)…',
+  'Shaking hands with Finnhub & Yahoo…',
+  'Brewing a fresh batch of quotes…',
+  'Almost there — latest market data incoming…',
+] as const;
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const timer = setTimeout(() => resolve(), ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/** Skip repeat health pings for a bit after a successful wake (free tier sleeps ~15m). */
+let apiAwakeUntil = 0;
+
+/**
+ * Ping /api/health until the host responds (or deadline).
+ * First call often wakes a sleeping Render free instance (~30–60s).
+ */
+export async function ensureApiAwake(
+  signal?: AbortSignal,
+): Promise<{ ok: boolean }> {
+  if (Date.now() < apiAwakeUntil) {
+    return { ok: true };
+  }
+  const deadline = Date.now() + 95_000;
+  while (Date.now() < deadline) {
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    const attempt = new AbortController();
+    const onAbort = () => attempt.abort();
+    signal?.addEventListener('abort', onAbort);
+    const timer = setTimeout(() => attempt.abort(), 50_000);
+    try {
+      const response = await fetch(`${API_BASE}/api/health`, {
+        signal: attempt.signal,
+      });
+      if (response.ok) {
+        apiAwakeUntil = Date.now() + 12 * 60_000;
+        return { ok: true };
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError' && signal?.aborted) {
+        throw err;
+      }
+      // Cold start / network blip — keep trying until deadline.
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    }
+    if (Date.now() + 1500 >= deadline) break;
+    await sleep(1500, signal);
+  }
+  return { ok: false };
+}
 
 export type ChartRange = '1d' | '1w' | '1m' | '3m' | '1y' | '5y' | 'all';
 
@@ -100,6 +170,17 @@ function looksLikeColdStart(status?: number, message?: string): boolean {
     text.includes('timed out') ||
     text.includes('timeout') ||
     text.includes('temporarily unavailable')
+  );
+}
+
+export function isApiWakeError(message: string | null | undefined): boolean {
+  if (!message) return false;
+  if (message === API_WAKE_MESSAGE) return true;
+  const lower = message.toLowerCase();
+  return (
+    looksLikeColdStart(undefined, message) ||
+    lower.includes('finnhub & yahoo') ||
+    lower.includes('waking')
   );
 }
 

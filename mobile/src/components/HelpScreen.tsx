@@ -80,10 +80,12 @@ export function HelpScreen({ onBack }: Props) {
         <Text style={styles.title}>How scores work</Text>
         <Text style={styles.lead}>
           LyveeInvest Analyzer applies its own rule-based formulas to market
-          data from Yahoo Finance — not AI and not personalized advice. Each
-          pillar scores 0–10 for short-term and long-term. Tags on each input
-          show which horizon(s) use it. Missing fields are skipped; if nothing
-          is available for a side, that side defaults to 5.0.
+          data from Finnhub and Yahoo Finance — not AI and not personalized
+          advice. Quotes and fundamentals typically come from Finnhub; charts
+          and search may use Yahoo. Each pillar scores 0–10 for short-term and
+          long-term. Tags on each input show which horizon(s) use it. Missing
+          fields are skipped; if nothing is available for a side, that side
+          defaults to 5.0.
         </Text>
 
         <Section
@@ -257,7 +259,7 @@ export function HelpScreen({ onBack }: Props) {
           <Bullet>&lt; 3.5 → STRONG AVOID</Bullet>
           <Text style={styles.note}>
             Not investment advice · Rule-based scores and for research only.
-            Data from Yahoo Finance can be incomplete or delayed.
+            Data from Finnhub and Yahoo Finance can be incomplete or delayed.
           </Text>
         </View>
       </ScrollView>

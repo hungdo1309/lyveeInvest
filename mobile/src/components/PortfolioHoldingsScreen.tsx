@@ -591,8 +591,8 @@ export function PortfolioHoldingsScreen({
           </Pressable>
         </View>
         <Text style={styles.backupHint}>
-          CSV backup of symbol, name, and shares. Prices refresh from Yahoo after
-          import.
+          CSV backup of symbol, name, and shares. Prices refresh from Finnhub /
+          Yahoo after import.
         </Text>
 
         <View style={styles.listHeader}>

@@ -2,7 +2,7 @@
   "expo": {
     "name": "LyveeInvest Analyzer",
     "slug": "lyveeinvest-analyzer",
-    "version": "0.2.0",
+    "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/app-icon.png",
     "userInterfaceStyle": "dark",
@@ -54,6 +54,12 @@
       "expo-font",
       "expo-sqlite",
       "expo-sharing"
-    ]
+    ],
+    "owner": "justhung",
+    "extra": {
+      "eas": {
+        "projectId": "3053fe4f-996d-4b2c-b768-e8f79da9bcab"
+      }
+    }
   }
 }
