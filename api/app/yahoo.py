@@ -159,6 +159,86 @@ def _slim_info(info: dict[str, Any]) -> dict[str, Any]:
     return slim
 
 
+def _fast_info_dict(stock: yf.Ticker) -> dict[str, Any]:
+    """Best-effort map of fast_info → quote-like keys (when .info is blocked)."""
+    out: dict[str, Any] = {}
+    try:
+        fi = stock.fast_info
+    except Exception:
+        return out
+    mapping = {
+        "lastPrice": "regularMarketPrice",
+        "previousClose": "previousClose",
+        "yearLow": "fiftyTwoWeekLow",
+        "yearHigh": "fiftyTwoWeekHigh",
+        "marketCap": "marketCap",
+        "currency": "currency",
+        "fiftyDayAverage": "fiftyDayAverage",
+        "twoHundredDayAverage": "twoHundredDayAverage",
+    }
+    for src, dest in mapping.items():
+        try:
+            val = fi[src] if not isinstance(fi, dict) else fi.get(src)
+        except Exception:
+            try:
+                val = getattr(fi, src, None)
+            except Exception:
+                val = None
+        if val is not None:
+            out[dest] = val
+    return out
+
+
+def _history_fallback(stock: yf.Ticker) -> dict[str, Any]:
+    """Price + rough 52W range from history when quote APIs fail (common on cloud IPs)."""
+    out: dict[str, Any] = {}
+    try:
+        year = stock.history(period="1y", interval="1d", auto_adjust=True)
+    except Exception:
+        year = None
+    if year is not None and not year.empty and "Close" in year.columns:
+        closes = year["Close"].dropna()
+        if not closes.empty:
+            out["regularMarketPrice"] = float(closes.iloc[-1])
+            out["fiftyTwoWeekLow"] = float(closes.min())
+            out["fiftyTwoWeekHigh"] = float(closes.max())
+            if len(closes) > 1:
+                out["previousClose"] = float(closes.iloc[-2])
+    return out
+
+
+def _load_ticker_info(stock: yf.Ticker) -> tuple[dict[str, Any], str | None]:
+    """
+    Load quote fields for scoring/snapshot.
+    Returns (info, warning). Warning set when we had to use degraded fallbacks.
+    """
+    warning: str | None = None
+    info: dict[str, Any] = {}
+
+    try:
+        raw = stock.info or {}
+        if isinstance(raw, dict) and raw:
+            info = _slim_info(raw)
+    except Exception:
+        info = {}
+
+    price = _f(info, "currentPrice", "regularMarketPrice", "previousClose")
+    if price is None or (
+        not info.get("shortName") and not info.get("longName")
+    ):
+        # Cloud hosts (e.g. Render free) often get Yahoo quote/crumb failures
+        # while history still works — fill gaps instead of 500'ing.
+        warning = "yahoo_degraded"
+        for extra in (_fast_info_dict(stock), _history_fallback(stock)):
+            for key, val in extra.items():
+                if key not in info or info.get(key) in (None, "", 0):
+                    info[key] = val
+        if not info.get("symbol"):
+            info["symbol"] = stock.ticker
+
+    return info, warning
+
+
 def fetch_ticker_payload(ticker: str, *, bypass_cache: bool = False) -> dict[str, Any]:
     symbol = normalize_ticker(ticker)
     if not symbol:
@@ -177,14 +257,28 @@ def fetch_ticker_payload(ticker: str, *, bypass_cache: bool = False) -> dict[str
     except Exception:
         pass
 
-    info = _slim_info(stock.info or {})
+    try:
+        info, warning = _load_ticker_info(stock)
+        info = _slim_info(info)
+    except Exception as exc:  # noqa: BLE001 — surface Yahoo/cloud failures cleanly
+        return {
+            "ok": False,
+            "error": (
+                "Market data temporarily unavailable from the host "
+                f"({type(exc).__name__}). Try again in a minute."
+            ),
+            "ticker": symbol,
+        }
 
     price = _f(info, "currentPrice", "regularMarketPrice", "previousClose")
     name = info.get("shortName") or info.get("longName")
     if price is None and not name and not info.get("symbol"):
         return {
             "ok": False,
-            "error": f"No data for “{symbol}”. Check the ticker and try again.",
+            "error": (
+                f"No data for “{symbol}”. Yahoo may be blocking this server — "
+                "try again later or pull to refresh."
+            ),
             "ticker": symbol,
         }
 
@@ -250,6 +344,7 @@ def fetch_ticker_payload(ticker: str, *, bypass_cache: bool = False) -> dict[str
         "ticker": symbol,
         "snapshot": snapshot,
         "raw": info,
+        "warning": warning,
     }
 
     with _lock:

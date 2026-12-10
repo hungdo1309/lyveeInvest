@@ -49,7 +49,16 @@ async def search(
 @app.get("/api/snapshot")
 async def snapshot(ticker: str = Query(..., min_length=1)) -> dict[str, Any]:
     symbol = normalize_ticker(ticker)
-    payload = await asyncio.to_thread(fetch_ticker_payload, symbol)
+    try:
+        payload = await asyncio.to_thread(fetch_ticker_payload, symbol)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=502,
+            detail=(
+                "Market data temporarily unavailable "
+                f"({type(exc).__name__}). Try again shortly."
+            ),
+        ) from exc
     if not payload.get("ok"):
         raise HTTPException(status_code=404, detail=payload.get("error", "Not found"))
     return {
@@ -65,17 +74,32 @@ async def analyze(
 ) -> dict[str, Any]:
     """Fetch Yahoo data and return snapshot + ASYM / VAL / RISK + composite."""
     symbol = normalize_ticker(ticker)
-    payload = await asyncio.to_thread(
-        fetch_ticker_payload, symbol, bypass_cache=refresh
-    )
+    try:
+        payload = await asyncio.to_thread(
+            fetch_ticker_payload, symbol, bypass_cache=refresh
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=502,
+            detail=(
+                "Market data temporarily unavailable "
+                f"({type(exc).__name__}). Try again shortly."
+            ),
+        ) from exc
     if not payload.get("ok"):
         raise HTTPException(status_code=404, detail=payload.get("error", "Not found"))
 
     info = payload["raw"]
-    asym = asymmetry_score(info)
-    val = valuation_score(info)
-    risk = risk_score(info)
-    composite = horizon_composites(asym, val, risk)
+    try:
+        asym = asymmetry_score(info)
+        val = valuation_score(info)
+        risk = risk_score(info)
+        composite = horizon_composites(asym, val, risk)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=500,
+            detail=f"Scoring failed ({type(exc).__name__}).",
+        ) from exc
 
     return {
         "ticker": payload["ticker"],

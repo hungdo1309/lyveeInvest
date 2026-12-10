@@ -104,19 +104,34 @@ function looksLikeColdStart(status?: number, message?: string): boolean {
 }
 
 async function readError(response: Response): Promise<string> {
+  let detail: string | undefined;
+  try {
+    const body = await response.json();
+    if (typeof body?.detail === 'string' && body.detail.trim()) {
+      detail = body.detail.trim();
+    }
+  } catch {
+    // ignore non-JSON error bodies
+  }
+  if (detail) {
+    const lower = detail.toLowerCase();
+    // Prefer API detail for Yahoo/host data failures; keep wake copy for true cold starts.
+    if (
+      lower.includes('market data') ||
+      lower.includes('yahoo') ||
+      lower.includes('scoring failed')
+    ) {
+      return detail;
+    }
+    if (looksLikeColdStart(response.status, detail)) {
+      return API_WAKE_MESSAGE;
+    }
+    return detail;
+  }
   if (looksLikeColdStart(response.status)) {
     return API_WAKE_MESSAGE;
   }
-  let detail = `Request failed (${response.status})`;
-  try {
-    const body = await response.json();
-    if (typeof body?.detail === 'string') {
-      detail = body.detail;
-    }
-  } catch {
-    // ignore
-  }
-  return detail;
+  return `Request failed (${response.status})`;
 }
 
 async function apiFetch(url: string, init?: RequestInit): Promise<Response> {
