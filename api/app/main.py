@@ -34,7 +34,12 @@ app.add_middleware(
 
 @app.get("/api/health")
 async def health() -> dict[str, str]:
-    return {"status": "ok"}
+    from app.finnhub import finnhub_api_key
+
+    return {
+        "status": "ok",
+        "finnhub": "configured" if finnhub_api_key() else "missing",
+    }
 
 
 @app.get("/api/search")
@@ -111,11 +116,13 @@ async def analyze(
         },
         "composite": composite,
     }
-    # Temporary: surface Yahoo quote failure details while diagnosing Render 401s.
     if payload.get("warning"):
         out["warning"] = payload["warning"]
     if payload.get("yahoo_diag"):
         out["yahoo_diag"] = payload["yahoo_diag"]
+    raw = payload.get("raw") or {}
+    if raw.get("_source"):
+        out["source"] = raw["_source"]
     return out
 
 

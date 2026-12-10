@@ -9,6 +9,8 @@ from typing import Any
 
 import yfinance as yf
 
+from app.finnhub import fetch_finnhub_info, finnhub_api_key
+
 _log = logging.getLogger("lyveeinvest.yahoo")
 
 # In-process TTL caches: cut repeat Yahoo calls (retries, re-opens, typing).
@@ -311,38 +313,56 @@ def fetch_ticker_payload(ticker: str, *, bypass_cache: bool = False) -> dict[str
             if cached is not None:
                 return cached
 
-    stock = yf.Ticker(symbol)
-    # Skip complementary timeseries fetch (trailingPegRatio). Scoring uses pegRatio.
-    try:
-        stock._quote._already_fetched_complementary = True  # type: ignore[attr-defined]
-    except Exception:
-        pass
+    warning: str | None = None
+    yahoo_diag: dict[str, Any] | None = None
+    info: dict[str, Any] = {}
 
-    try:
-        info, warning, yahoo_diag = _load_ticker_info(stock)
-        info = _slim_info(info)
-    except Exception as exc:  # noqa: BLE001 — surface Yahoo/cloud failures cleanly
-        diag = _diagnose_yahoo_error(exc)
-        _log.warning("Yahoo fetch_ticker_payload failed: %s", diag)
-        return {
-            "ok": False,
-            "error": (
-                "Market data temporarily unavailable from the host "
-                f"({type(exc).__name__}). Try again in a minute."
-            ),
-            "ticker": symbol,
-            "yahoo_diag": diag,
-        }
+    # Prefer Finnhub for quote/fundamentals (works from Render; no Yahoo crumb).
+    if finnhub_api_key():
+        try:
+            fh = fetch_finnhub_info(symbol)
+        except Exception as exc:  # noqa: BLE001
+            _log.warning("Finnhub fetch failed: %s: %s", type(exc).__name__, exc)
+            fh = None
+        if fh:
+            info = _slim_info(fh)
+
+    # Yahoo fallback when Finnhub is unset or incomplete (charts still use Yahoo).
+    if not _f(info, "currentPrice", "regularMarketPrice", "previousClose"):
+        stock = yf.Ticker(symbol)
+        # Skip complementary timeseries fetch (trailingPegRatio). Scoring uses pegRatio.
+        try:
+            stock._quote._already_fetched_complementary = True  # type: ignore[attr-defined]
+        except Exception:
+            pass
+
+        try:
+            info, warning, yahoo_diag = _load_ticker_info(stock)
+            info = _slim_info(info)
+        except Exception as exc:  # noqa: BLE001 — surface Yahoo/cloud failures cleanly
+            diag = _diagnose_yahoo_error(exc)
+            _log.warning("Yahoo fetch_ticker_payload failed: %s", diag)
+            return {
+                "ok": False,
+                "error": (
+                    "Market data temporarily unavailable from the host "
+                    f"({type(exc).__name__}). Try again in a minute."
+                ),
+                "ticker": symbol,
+                "yahoo_diag": diag,
+            }
 
     price = _f(info, "currentPrice", "regularMarketPrice", "previousClose")
     name = info.get("shortName") or info.get("longName")
     if price is None and not name and not info.get("symbol"):
+        hint = (
+            "Set FINNHUB_API_KEY on the API host, or try again later."
+            if not finnhub_api_key()
+            else "Check the ticker and try again."
+        )
         return {
             "ok": False,
-            "error": (
-                f"No data for “{symbol}”. Yahoo may be blocking this server — "
-                "try again later or pull to refresh."
-            ),
+            "error": f"No data for “{symbol}”. {hint}",
             "ticker": symbol,
         }
 

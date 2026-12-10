@@ -69,7 +69,8 @@ mobile/       Expo app
    - **Runtime:** Docker (uses `api/Dockerfile`)
    - **Instance:** Free
    - **Health check path:** `/api/health`
-4. After deploy, open `https://YOUR-SERVICE.onrender.com/api/health`.
+   - **Env var (recommended):** `FINNHUB_API_KEY` = free key from [finnhub.io](https://finnhub.io) — used for quote/fundamentals (Yahoo crumb often fails on Render; charts still use Yahoo)
+4. After deploy, open `https://YOUR-SERVICE.onrender.com/api/health` (should show `"finnhub":"configured"` when the key is set).
 5. Point the phone at it in `mobile/.env`:
 
 ```bash
@@ -79,6 +80,17 @@ EXPO_PUBLIC_API_URL=https://YOUR-SERVICE.onrender.com
 Then `cd mobile && npx expo start --tunnel --clear` and open in Expo Go.
 
 Free services sleep after ~15 minutes idle; the next request can take about a minute to wake.
+
+## iOS App Store (EAS)
+
+From `mobile/` (Expo account `justhung`, bundle `com.lyveeinvest.app`):
+
+```bash
+eas build -p ios --profile production
+eas submit -p ios --latest
+```
+
+Production builds bake in `EXPO_PUBLIC_API_URL=https://lyveeinvest.onrender.com` via `eas.json`. App version is `1.0.0` in `app.json`. You still need a public Privacy Policy URL before App Review.
 
 ## Cost & performance notes
 
