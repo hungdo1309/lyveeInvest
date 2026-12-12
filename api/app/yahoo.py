@@ -26,17 +26,54 @@ _ticker_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 _search_cache: dict[tuple[str, int], tuple[float, list[dict[str, Any]]]] = {}
 _chart_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
 
-# Robinhood-style ranges → yfinance period/interval.
+# Period/interval wide enough to cover each window. The window itself is
+# clipped in _clip_chart_window so the ranges sit end to end:
+# 1D is the last 24 hours, 1W stops where 1D starts, and so on.
 _CHART_RANGES: dict[str, tuple[str, str]] = {
-    "1d": ("1d", "5m"),
-    "1w": ("5d", "30m"),
-    "1m": ("1mo", "1d"),
-    "3m": ("3mo", "1d"),
-    "1y": ("1y", "1d"),
-    "5y": ("5y", "1wk"),
-    # Full Yahoo history; weekly bars keep SVG point count sane.
+    "1d": ("5d", "5m"),
+    "1w": ("1mo", "30m"),
+    "1m": ("3mo", "1d"),
+    "3m": ("6mo", "1d"),
+    "1y": ("2y", "1d"),
+    "5y": ("10y", "1wk"),
     "all": ("max", "1wk"),
 }
+
+_MS_HOUR = 60 * 60 * 1000
+_MS_DAY = 24 * _MS_HOUR
+
+
+def _chart_window_ms(range_key: str, now_ms: int) -> tuple[int | None, int | None]:
+    """Inclusive start and exclusive end for a chart range. End None means now."""
+    day = _MS_DAY
+    if range_key == "1d":
+        return now_ms - day, None
+    if range_key == "1w":
+        return now_ms - 7 * day, now_ms - day
+    if range_key == "1m":
+        return now_ms - 30 * day, now_ms - 7 * day
+    if range_key == "3m":
+        return now_ms - 90 * day, now_ms - 30 * day
+    if range_key == "1y":
+        return now_ms - 365 * day, now_ms - 90 * day
+    if range_key == "5y":
+        return now_ms - 5 * 365 * day, now_ms - 365 * day
+    return None, now_ms - 5 * 365 * day
+
+
+def _clip_chart_window(
+    points: list[dict[str, Any]], range_key: str, now_ms: int
+) -> list[dict[str, Any]]:
+    start_ms, end_ms = _chart_window_ms(range_key, now_ms)
+    clipped: list[dict[str, Any]] = []
+    for point in points:
+        t_ms = int(point["t"])
+        if start_ms is not None and t_ms < start_ms:
+            continue
+        if end_ms is not None and t_ms >= end_ms:
+            continue
+        clipped.append(point)
+    return clipped
 
 
 def normalize_ticker(raw: str) -> str:
@@ -497,6 +534,8 @@ def fetch_chart_history(
         except Exception:
             continue
         points.append({"t": t_ms, "close": round(price, 4)})
+
+    points = _clip_chart_window(points, key, int(time.time() * 1000))
 
     if len(points) < 2:
         return {
