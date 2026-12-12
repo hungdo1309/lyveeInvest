@@ -26,9 +26,9 @@ _ticker_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 _search_cache: dict[tuple[str, int], tuple[float, list[dict[str, Any]]]] = {}
 _chart_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
 
-# Period/interval wide enough to cover each window. The window itself is
-# clipped in _clip_chart_window so the ranges sit end to end:
-# 1D is the last 24 hours, 1W stops where 1D starts, and so on.
+# Period/interval wide enough to cover each lookback. Windows are clipped
+# in _clip_chart_window so every range ends at now:
+# 1D = last 24h, 1W = last week, 5Y = last 5 years, ALL = full history.
 _CHART_RANGES: dict[str, tuple[str, str]] = {
     "1d": ("5d", "5m"),
     "1w": ("1mo", "30m"),
@@ -49,15 +49,15 @@ def _chart_window_ms(range_key: str, now_ms: int) -> tuple[int | None, int | Non
     if range_key == "1d":
         return now_ms - day, None
     if range_key == "1w":
-        return now_ms - 7 * day, now_ms - day
+        return now_ms - 7 * day, None
     if range_key == "1m":
-        return now_ms - 30 * day, now_ms - 7 * day
+        return now_ms - 30 * day, None
     if range_key == "3m":
-        return now_ms - 90 * day, now_ms - 30 * day
+        return now_ms - 90 * day, None
     if range_key == "1y":
-        return now_ms - 365 * day, now_ms - 90 * day
+        return now_ms - 365 * day, None
     if range_key == "5y":
-        return now_ms - 5 * 365 * day, now_ms - 365 * day
+        return now_ms - 5 * 365 * day, None
     # ALL is the full history through the latest bar.
     return None, None
 
