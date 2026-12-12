@@ -31,7 +31,7 @@ _chart_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
 # 1D = last 24h, 1W = last week, 5Y = last 5 years, ALL = full history.
 _CHART_RANGES: dict[str, tuple[str, str]] = {
     "1d": ("5d", "5m"),
-    "1w": ("1mo", "30m"),
+    "1w": ("1mo", "5m"),
     "1m": ("3mo", "1d"),
     "3m": ("6mo", "1d"),
     "1y": ("2y", "1d"),
