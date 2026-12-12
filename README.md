@@ -1,6 +1,6 @@
 # Lyvee Invest
 
-Phone app for quick, **rule-based** stock snapshots. No AI. No database. No accounts.
+Phone app for quick, **rule-based** stock snapshots and an on-device portfolio. No AI. No accounts. Holdings stay on the phone (SQLite); the API has no user database.
 
 ## Stack
 
@@ -8,13 +8,14 @@ Phone app for quick, **rule-based** stock snapshots. No AI. No database. No acco
 |---|---|
 | Mobile | Expo (React Native) |
 | API | FastAPI |
-| Data | yfinance (Yahoo Finance) |
+| Data | Finnhub (quotes / fundamentals) + yfinance (Yahoo Finance charts) |
 
 ## What it shows
 
 1. Live snapshot (price, 52W range, market cap, fwd P/E, rev growth, sector)
 2. Three formula scores: **ASYM**, **VAL**, **RISK**
 3. Composite verdict: `(ASYM + VAL + (10 - RISK)) / 3`
+4. On-device portfolio: pie or total-value chart, letter grade, sector exposure, holdings list with sort/search, CSV backup
 
 ## Run locally
 
@@ -56,8 +57,8 @@ Phone and PC must be on the same Wi‑Fi. Tunnel mode only helps Metro; the API 
 ## Project layout
 
 ```
-api/          FastAPI + yfinance + scoring
-mobile/       Expo app
+api/          FastAPI + Finnhub/yfinance + scoring
+mobile/       Expo app (snapshots + local portfolio)
 ```
 
 ## Deploy API for testing (Render free)
