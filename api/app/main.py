@@ -7,6 +7,7 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
 
 from app.scoring import (
     asymmetry_score,
@@ -16,10 +17,22 @@ from app.scoring import (
 )
 from app.yahoo import (
     fetch_chart_history,
+    fetch_portfolio_history,
     fetch_ticker_payload,
     normalize_ticker,
     search_tickers,
 )
+
+class PortfolioChartHolding(BaseModel):
+    symbol: str = Field(min_length=1, max_length=12)
+    shares: float = Field(gt=0, le=1_000_000_000)
+
+
+class PortfolioChartRequest(BaseModel):
+    holdings: list[PortfolioChartHolding] = Field(min_length=1, max_length=40)
+    range: str = "1d"
+    refresh: bool = False
+
 
 app = FastAPI(title="Lyvee Invest API", version="0.1.0")
 
@@ -145,6 +158,30 @@ async def chart(
         raise HTTPException(status_code=404, detail=payload.get("error", "Not found"))
     return {
         "ticker": payload["ticker"],
+        "range": payload["range"],
+        "currency": payload.get("currency", "USD"),
+        "points": payload["points"],
+        "first": payload["first"],
+        "last": payload["last"],
+        "change": payload["change"],
+        "change_pct": payload["change_pct"],
+    }
+
+
+@app.post("/api/portfolio-chart")
+async def portfolio_chart(body: PortfolioChartRequest) -> dict[str, Any]:
+    """Total value of the current share counts over a chart range."""
+    holdings = [row.model_dump() for row in body.holdings]
+    payload = await asyncio.to_thread(
+        fetch_portfolio_history,
+        holdings,
+        body.range,
+        bypass_cache=body.refresh,
+    )
+    if not payload.get("ok"):
+        raise HTTPException(status_code=404, detail=payload.get("error", "Not found"))
+    return {
+        "ticker": "PORTFOLIO",
         "range": payload["range"],
         "currency": payload.get("currency", "USD"),
         "points": payload["points"],

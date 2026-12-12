@@ -124,8 +124,9 @@ def search_tickers(query: str, limit: int = 10) -> list[dict[str, Any]]:
         if len(out) >= limit:
             break
 
-    with _lock:
-        _cache_set(_search_cache, cache_key, out, _SEARCH_TTL_S, _SEARCH_CACHE_MAX)
+    if out:
+        with _lock:
+            _cache_set(_search_cache, cache_key, out, _SEARCH_TTL_S, _SEARCH_CACHE_MAX)
     return [dict(row) for row in out]
 
 
@@ -519,6 +520,128 @@ def fetch_chart_history(
         "last": last,
         "change": round(change, 4),
         "change_pct": round(change_pct, 4),
+    }
+    with _lock:
+        _cache_set(_chart_cache, cache_key, payload, _CHART_TTL_S, _CHART_CACHE_MAX)
+    return payload
+
+
+def fetch_portfolio_history(
+    holdings: list[dict[str, Any]],
+    range_key: str = "1d",
+    *,
+    bypass_cache: bool = False,
+) -> dict[str, Any]:
+    """Sum current shares times each holding's own chart for this range.
+
+    Dates stay on the individual ticker bars. The value at each bar is the
+    portfolio total, carrying the last price forward when one symbol skips a bar.
+    """
+    merged: dict[str, float] = {}
+    for row in holdings:
+        symbol = normalize_ticker(str(row.get("symbol") or ""))
+        try:
+            shares = float(row.get("shares"))
+        except (TypeError, ValueError):
+            continue
+        if not symbol or shares <= 0:
+            continue
+        merged[symbol] = merged.get(symbol, 0.0) + shares
+
+    legs = sorted(merged.items())
+    if not legs:
+        return {"ok": False, "error": "Add a holding to chart portfolio value."}
+
+    key = range_key.strip().lower()
+    if key not in _CHART_RANGES:
+        return {"ok": False, "error": f"Unsupported range “{range_key}”."}
+
+    signature = ",".join(f"{symbol}:{shares:.6f}" for symbol, shares in legs)
+    cache_key = (f"portfolio:{signature}", key)
+    if not bypass_cache:
+        with _lock:
+            cached = _cache_get(_chart_cache, cache_key, _CHART_TTL_S)
+            if cached is not None:
+                return cached
+
+    from concurrent.futures import ThreadPoolExecutor
+
+    def _one(leg: tuple[str, float]) -> tuple[str, float, dict[str, Any]]:
+        symbol, shares = leg
+        return symbol, shares, fetch_chart_history(symbol, key, bypass_cache=bypass_cache)
+
+    with ThreadPoolExecutor(max_workers=min(4, len(legs))) as pool:
+        loaded = list(pool.map(_one, legs))
+
+    prepared: list[tuple[float, dict[int, float]]] = []
+    missing: list[str] = []
+    for symbol, shares, payload in loaded:
+        if not payload.get("ok"):
+            missing.append(symbol)
+            continue
+        series: dict[int, float] = {}
+        for point in payload.get("points") or []:
+            try:
+                t_ms = int(point["t"])
+                price = float(point["close"])
+            except (TypeError, ValueError, KeyError):
+                continue
+            if price == price:
+                series[t_ms] = price
+        if not series:
+            missing.append(symbol)
+            continue
+        prepared.append((shares, series))
+
+    if not prepared:
+        return {
+            "ok": False,
+            "error": "No chart data for these holdings.",
+            "missing": missing,
+        }
+
+    timestamps = sorted({t_ms for _, series in prepared for t_ms in series})
+    ordered = [sorted(series) for _, series in prepared]
+    cursor = [0] * len(prepared)
+    last_price: list[float | None] = [None] * len(prepared)
+    points: list[dict[str, Any]] = []
+    for t_ms in timestamps:
+        total = 0.0
+        priced = False
+        for index, (shares, series) in enumerate(prepared):
+            times = ordered[index]
+            while cursor[index] < len(times) and times[cursor[index]] <= t_ms:
+                last_price[index] = series[times[cursor[index]]]
+                cursor[index] += 1
+            if last_price[index] is None:
+                continue
+            priced = True
+            total += shares * last_price[index]
+        if not priced:
+            continue
+        points.append({"t": t_ms, "close": round(total, 2)})
+
+    if len(points) < 2:
+        return {
+            "ok": False,
+            "error": "Not enough history to chart this portfolio yet.",
+            "missing": missing,
+        }
+
+    first = points[0]["close"]
+    last = points[-1]["close"]
+    change = last - first
+    change_pct = (change / first * 100.0) if first else 0.0
+    payload = {
+        "ok": True,
+        "range": key,
+        "currency": "USD",
+        "points": points,
+        "first": first,
+        "last": last,
+        "change": round(change, 2),
+        "change_pct": round(change_pct, 4),
+        "missing": missing,
     }
     with _lock:
         _cache_set(_chart_cache, cache_key, payload, _CHART_TTL_S, _CHART_CACHE_MAX)
