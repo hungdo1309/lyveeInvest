@@ -502,9 +502,17 @@ def fetch_chart_history(
                 return cached
 
     period, interval = _CHART_RANGES[key]
+    # Intraday ranges include pre/post so 1D keeps moving after the regular close.
+    # Yahoo's extended tape is not a full 23-hour session for every name.
+    include_prepost = interval in {"5m", "30m", "15m", "60m", "1h", "90m"}
     stock = yf.Ticker(symbol)
     try:
-        frame = stock.history(period=period, interval=interval, auto_adjust=True)
+        frame = stock.history(
+            period=period,
+            interval=interval,
+            auto_adjust=True,
+            prepost=include_prepost,
+        )
     except Exception as exc:  # noqa: BLE001 — surface Yahoo failures cleanly
         return {
             "ok": False,
