@@ -245,7 +245,9 @@ export async function searchTickers(
   }
   const body = (await response.json()) as SearchResponse;
   const results = body.results ?? [];
-  writeCache(searchCache, key, results, SEARCH_CACHE_TTL_MS, 40);
+  if (results.length > 0) {
+    writeCache(searchCache, key, results, SEARCH_CACHE_TTL_MS, 40);
+  }
   return results;
 }
 
@@ -281,6 +283,42 @@ export async function fetchChart(
   if (refresh) params.set('refresh', 'true');
   const url = `${API_BASE}/api/chart?${params.toString()}`;
   const response = await apiFetch(url, { signal });
+  if (!response.ok) {
+    throw new Error(await readError(response));
+  }
+  const body = (await response.json()) as ChartResponse;
+  writeCache(chartCache, key, body, CHART_CACHE_TTL_MS, 40);
+  return body;
+}
+
+export async function fetchPortfolioChart(
+  holdings: Array<{ symbol: string; shares: number }>,
+  range: ChartRange,
+  signal?: AbortSignal,
+  options?: { refresh?: boolean },
+): Promise<ChartResponse> {
+  const legs = holdings
+    .filter((row) => row.symbol.trim() && row.shares > 0)
+    .map((row) => ({
+      symbol: row.symbol.trim().toUpperCase(),
+      shares: row.shares,
+    }))
+    .sort((a, b) => a.symbol.localeCompare(b.symbol));
+  const refresh = options?.refresh === true;
+  const key = `${range}:${legs.map((row) => `${row.symbol}:${row.shares}`).join(',')}`;
+  if (!refresh) {
+    const cached = readCache(chartCache, key);
+    if (cached) return cached;
+  } else {
+    chartCache.delete(key);
+  }
+
+  const response = await apiFetch(`${API_BASE}/api/portfolio-chart`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ holdings: legs, range, refresh }),
+    signal,
+  });
   if (!response.ok) {
     throw new Error(await readError(response));
   }

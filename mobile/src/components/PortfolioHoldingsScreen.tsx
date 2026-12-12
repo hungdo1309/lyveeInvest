@@ -1,7 +1,15 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Dimensions,
   Keyboard,
   Pressable,
   RefreshControl,
@@ -20,8 +28,15 @@ import {
 } from '../portfolio/backup';
 import {
   formatMoney,
+  formatShares,
   holdingValue,
 } from '../portfolio/math';
+import {
+  applyPositionsSortSelection,
+  sortHoldings,
+  type PositionsSortDir,
+  type PositionsSortKey,
+} from '../portfolio/positionsSort';
 import { refreshHoldingQuotes } from '../portfolio/refresh';
 import {
   deleteHolding,
@@ -31,6 +46,7 @@ import {
 import type { Holding, HoldingsPrefill } from '../portfolio/types';
 import { colors, fonts, radius, space } from '../theme/colors';
 import { sanitizeSearchQuery } from '../utils/ticker';
+import { PositionsSortDropdown } from './PositionsSortDropdown';
 import { TickerSuggestions } from './TickerSuggestions';
 
 const SEARCH_DEBOUNCE_MS = 450;
@@ -83,14 +99,55 @@ export function PortfolioHoldingsScreen({
   const [backupBusy, setBackupBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [positionsPage, setPositionsPage] = useState(0);
+  const [positionsFilter, setPositionsFilter] = useState('');
+  const [positionsSortKey, setPositionsSortKey] =
+    useState<PositionsSortKey>('value');
+  const [positionsSortDir, setPositionsSortDir] =
+    useState<PositionsSortDir>('desc');
+  const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  const [pendingRemoveId, setPendingRemoveId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [keyboardPad, setKeyboardPad] = useState(0);
+  const [positionsScrollNonce, setPositionsScrollNonce] = useState(0);
   const searchAbort = useRef<AbortController | null>(null);
   const consumedInitial = useRef(false);
+  const scrollRef = useRef<ScrollView>(null);
+  const sharesInputRef = useRef<TextInput>(null);
+  const positionsSearchRef = useRef<TextInput>(null);
+  const positionsSectionY = useRef(0);
+  const positionsSearchFocused = useRef(false);
 
-  const reloadHoldings = useCallback(async () => {
-    const rows = await loadHoldings();
-    setHoldings(rows);
+  const scrollPositionsToTop = useCallback(() => {
+    scrollRef.current?.scrollTo({
+      y: Math.max(0, positionsSectionY.current),
+      animated: false,
+    });
   }, []);
+
+  useEffect(() => {
+    const showSub = Keyboard.addListener('keyboardDidShow', (event) => {
+      if (!positionsSearchFocused.current) return;
+      // Enough room below to pin "Your positions" at the top of the screen.
+      const needed =
+        event.endCoordinates.height + Dimensions.get('window').height * 0.45;
+      setKeyboardPad(needed);
+    });
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => {
+      if (!positionsSearchFocused.current) {
+        setKeyboardPad(0);
+      }
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!positionsSearchFocused.current || keyboardPad <= 0) return;
+    scrollPositionsToTop();
+    requestAnimationFrame(scrollPositionsToTop);
+  }, [keyboardPad, positionsScrollNonce, scrollPositionsToTop]);
 
   useEffect(() => {
     let alive = true;
@@ -208,8 +265,11 @@ export function PortfolioHoldingsScreen({
   };
 
   const onEditRow = (row: Holding) => {
-    Keyboard.dismiss();
     searchAbort.current?.abort();
+    positionsSearchFocused.current = false;
+    setPendingRemoveId(null);
+    setSortMenuOpen(false);
+    setKeyboardPad(0);
     setQuery(row.symbol);
     setSelected({
       symbol: row.symbol,
@@ -223,6 +283,11 @@ export function PortfolioHoldingsScreen({
     setSuggestions([]);
     setSearching(false);
     setError(null);
+    // Back to the normal top-of-page layout, then focus Shares (number pad).
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+    requestAnimationFrame(() => {
+      sharesInputRef.current?.focus();
+    });
   };
 
   const sharesValue = Number(sharesText);
@@ -236,6 +301,38 @@ export function PortfolioHoldingsScreen({
     !!selected &&
     (willRemove || (Number.isFinite(sharesValue) && sharesValue > 0));
 
+  const removeHolding = async (id: string) => {
+    await deleteHolding(id);
+    if (editingId === id) clearSelection();
+    setHoldings((prev) => prev.filter((h) => h.id !== id));
+  };
+
+  const keepPositionsSearchKeyboard = () => {
+    positionsSearchFocused.current = true;
+    positionsSearchRef.current?.focus();
+  };
+
+  const confirmRemove = (symbol: string, id: string) => {
+    Alert.alert(
+      `Remove ${symbol}?`,
+      'This deletes the holding from this phone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: () => {
+            void removeHolding(id).catch((err) => {
+              setError(
+                err instanceof Error ? err.message : 'Could not remove holding',
+              );
+            });
+          },
+        },
+      ],
+    );
+  };
+
   const onSave = async () => {
     Keyboard.dismiss();
     if (!selected) {
@@ -245,17 +342,7 @@ export function PortfolioHoldingsScreen({
     const shares = Number(sharesText);
 
     if (editingId && Number.isFinite(shares) && shares === 0) {
-      setSaving(true);
-      setError(null);
-      try {
-        await deleteHolding(editingId);
-        setHoldings((prev) => prev.filter((h) => h.id !== editingId));
-        clearSelection();
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Could not remove holding');
-      } finally {
-        setSaving(false);
-      }
+      confirmRemove(selected.symbol, editingId);
       return;
     }
 
@@ -268,6 +355,30 @@ export function PortfolioHoldingsScreen({
       return;
     }
 
+    const existing =
+      editingId == null
+        ? holdings.find(
+            (row) =>
+              row.symbol.toUpperCase() === selected.symbol.toUpperCase(),
+          )
+        : undefined;
+    if (existing) {
+      Alert.alert(
+        `Update ${existing.symbol}?`,
+        `You already have ${formatShares(existing.shares)}. This adds ${formatShares(shares)} on top.`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Update', onPress: () => void commitShares(shares) },
+        ],
+      );
+      return;
+    }
+
+    await commitShares(shares);
+  };
+
+  const commitShares = async (shares: number) => {
+    if (!selected) return;
     setSaving(true);
     setError(null);
     try {
@@ -338,11 +449,34 @@ export function PortfolioHoldingsScreen({
     }
   };
 
-  const onRemove = (id: string) => {
-    if (editingId === id) clearSelection();
-    void deleteHolding(id).then(() => {
-      setHoldings((prev) => prev.filter((h) => h.id !== id));
-    });
+  const onRemove = (row: Holding) => {
+    // Inline confirm keeps the filter keyboard up (Alert forces a long delay).
+    setPendingRemoveId(row.id);
+    if (positionsSearchFocused.current || positionsFilter.trim().length > 0) {
+      keepPositionsSearchKeyboard();
+    }
+  };
+
+  const cancelPendingRemove = () => {
+    setPendingRemoveId(null);
+    if (positionsFilter.trim().length > 0) {
+      keepPositionsSearchKeyboard();
+    }
+  };
+
+  const confirmPendingRemove = (row: Holding) => {
+    setPendingRemoveId(null);
+    void removeHolding(row.id)
+      .then(() => {
+        if (positionsFilter.trim().length > 0) {
+          keepPositionsSearchKeyboard();
+        }
+      })
+      .catch((err) => {
+        setError(
+          err instanceof Error ? err.message : 'Could not remove holding',
+        );
+      });
   };
 
   const onExport = async () => {
@@ -364,10 +498,12 @@ export function PortfolioHoldingsScreen({
     try {
       const count = await importPortfolioBackup();
       if (count === 0) return;
-      await reloadHoldings();
+      const rows = await loadHoldings();
+      const refreshed = await refreshHoldingQuotes(rows, { force: true });
+      setHoldings(refreshed);
       Alert.alert(
-        'Imported',
-        `Replaced portfolio with ${count} holding${count === 1 ? '' : 's'}.`,
+        'Holdings updated',
+        `Replaced your holdings with ${count} from the file and refreshed prices.`,
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Import failed');
@@ -382,11 +518,15 @@ export function PortfolioHoldingsScreen({
       return;
     }
     Alert.alert(
-      'Replace holdings?',
-      'Importing a backup replaces your current portfolio on this phone.',
+      'Override current holdings?',
+      'This replaces every holding on this phone with the file you choose, then refreshes prices.',
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Replace', style: 'destructive', onPress: () => void runImport() },
+        {
+          text: 'Override',
+          style: 'destructive',
+          onPress: () => void runImport(),
+        },
       ],
     );
   };
@@ -397,16 +537,36 @@ export function PortfolioHoldingsScreen({
     (searching || suggestions.length > 0);
 
   const sortedHoldings = useMemo(
-    () =>
-      [...holdings].sort((a, b) => holdingValue(b) - holdingValue(a)),
-    [holdings],
+    () => sortHoldings(holdings, positionsSortKey, positionsSortDir),
+    [holdings, positionsSortKey, positionsSortDir],
   );
+
+  const onSelectPositionsSort = (key: PositionsSortKey) => {
+    const next = applyPositionsSortSelection(
+      positionsSortKey,
+      positionsSortDir,
+      key,
+    );
+    setPositionsSortKey(next.key);
+    setPositionsSortDir(next.dir);
+    setPositionsPage(0);
+    setPendingRemoveId(null);
+  };
+  const filteredHoldings = useMemo(() => {
+    const needle = positionsFilter.trim().toUpperCase();
+    if (!needle) return sortedHoldings;
+    return sortedHoldings.filter((row) => {
+      const symbol = row.symbol.toUpperCase();
+      const name = (row.name ?? '').toUpperCase();
+      return symbol.includes(needle) || name.includes(needle);
+    });
+  }, [sortedHoldings, positionsFilter]);
   const positionsPageCount = Math.max(
     1,
-    Math.ceil(sortedHoldings.length / POSITIONS_PAGE_SIZE),
+    Math.ceil(filteredHoldings.length / POSITIONS_PAGE_SIZE),
   );
   const safePositionsPage = Math.min(positionsPage, positionsPageCount - 1);
-  const pagedHoldings = sortedHoldings.slice(
+  const pagedHoldings = filteredHoldings.slice(
     safePositionsPage * POSITIONS_PAGE_SIZE,
     safePositionsPage * POSITIONS_PAGE_SIZE + POSITIONS_PAGE_SIZE,
   );
@@ -439,8 +599,13 @@ export function PortfolioHoldingsScreen({
       </View>
 
       <ScrollView
-        contentContainerStyle={styles.scroll}
-        keyboardShouldPersistTaps="handled"
+        ref={scrollRef}
+        contentContainerStyle={[
+          styles.scroll,
+          keyboardPad > 0 ? { paddingBottom: 56 + keyboardPad } : null,
+        ]}
+        keyboardShouldPersistTaps="always"
+        keyboardDismissMode="on-drag"
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -451,7 +616,6 @@ export function PortfolioHoldingsScreen({
           />
         }
       >
-        <Text style={styles.eyebrow}>Holdings</Text>
         <Text style={styles.title}>
           {editingId ? 'Edit position' : 'Add what you own'}
         </Text>
@@ -517,6 +681,7 @@ export function PortfolioHoldingsScreen({
           <View style={styles.field}>
             <Text style={styles.label}>Shares</Text>
             <TextInput
+              ref={sharesInputRef}
               value={sharesText}
               onChangeText={setSharesText}
               placeholder="10"
@@ -575,7 +740,7 @@ export function PortfolioHoldingsScreen({
             ]}
             testID="portfolio-export"
           >
-            <Text style={styles.backupBtnText}>Export backup</Text>
+            <Text style={styles.backupBtnText}>Export current holdings</Text>
           </Pressable>
           <Pressable
             onPress={onImport}
@@ -587,66 +752,121 @@ export function PortfolioHoldingsScreen({
             ]}
             testID="portfolio-import"
           >
-            <Text style={styles.backupBtnText}>Import backup</Text>
+            <Text style={styles.backupBtnText}>Override current holdings</Text>
           </Pressable>
         </View>
         <Text style={styles.backupHint}>
-          CSV backup of symbol, name, and shares. Prices refresh from Finnhub /
-          Yahoo after import.
+          CSV columns: symbol, name, shares. Example: AAPL,Apple Inc.,10. Override
+          replaces every holding on this phone, then refreshes prices.
         </Text>
 
+        <View
+          onLayout={(event) => {
+            positionsSectionY.current = event.nativeEvent.layout.y;
+          }}
+        >
         <View style={styles.listHeader}>
           <Text style={styles.listTitle}>Your positions</Text>
-          {sortedHoldings.length > POSITIONS_PAGE_SIZE ? (
-            <View style={styles.pageRow}>
-              <Pressable
-                onPress={() =>
-                  setPositionsPage((page) => Math.max(0, page - 1))
-                }
-                disabled={safePositionsPage === 0}
-                style={({ pressed }) => [
-                  styles.pageBtn,
-                  pressed && styles.pressed,
-                  safePositionsPage === 0 && styles.pageBtnDisabled,
-                ]}
-                testID="positions-page-prev"
-              >
+          {sortedHoldings.length > 0 ? (
+            <View style={styles.listToolsRow}>
+              <PositionsSortDropdown
+                sortKey={positionsSortKey}
+                sortDir={positionsSortDir}
+                open={sortMenuOpen}
+                onOpenChange={setSortMenuOpen}
+                onSelect={onSelectPositionsSort}
+              />
+              <View style={styles.positionsSearchWrap}>
                 <Ionicons
-                  name="chevron-back"
-                  size={16}
-                  color={
-                    safePositionsPage === 0 ? colors.textDim : colors.primary
-                  }
+                  name="search-outline"
+                  size={14}
+                  color={colors.textDim}
+                  style={styles.positionsSearchIcon}
                 />
-              </Pressable>
-              <Text style={styles.pageLabel} testID="positions-page-label">
-                {safePositionsPage + 1} / {positionsPageCount}
-              </Text>
-              <Pressable
-                onPress={() =>
-                  setPositionsPage((page) =>
-                    Math.min(positionsPageCount - 1, page + 1),
-                  )
-                }
-                disabled={safePositionsPage >= positionsPageCount - 1}
-                style={({ pressed }) => [
-                  styles.pageBtn,
-                  pressed && styles.pressed,
-                  safePositionsPage >= positionsPageCount - 1 &&
-                    styles.pageBtnDisabled,
-                ]}
-                testID="positions-page-next"
-              >
-                <Ionicons
-                  name="chevron-forward"
-                  size={16}
-                  color={
-                    safePositionsPage >= positionsPageCount - 1
-                      ? colors.textDim
-                      : colors.primary
-                  }
+                <TextInput
+                  ref={positionsSearchRef}
+                  style={styles.positionsSearch}
+                  value={positionsFilter}
+                  onChangeText={(text) => {
+                    setPositionsFilter(text);
+                    setPositionsPage(0);
+                    setPendingRemoveId(null);
+                    setSortMenuOpen(false);
+                  }}
+                  onFocus={() => {
+                    setSortMenuOpen(false);
+                    positionsSearchFocused.current = true;
+                    const frame = Keyboard.metrics();
+                    const keyboardH = frame?.height ?? 280;
+                    setKeyboardPad(
+                      keyboardH + Dimensions.get('window').height * 0.45,
+                    );
+                    setPositionsScrollNonce((n) => n + 1);
+                  }}
+                  onBlur={() => {
+                    positionsSearchFocused.current = false;
+                  }}
+                  placeholder=""
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                  clearButtonMode="while-editing"
+                  testID="positions-search"
                 />
-              </Pressable>
+              </View>
+              {filteredHoldings.length > POSITIONS_PAGE_SIZE ? (
+                <View style={styles.pageRow}>
+                  <Pressable
+                    onPress={() =>
+                      setPositionsPage((page) => Math.max(0, page - 1))
+                    }
+                    disabled={safePositionsPage === 0}
+                    style={({ pressed }) => [
+                      styles.pageBtn,
+                      pressed && styles.pressed,
+                      safePositionsPage === 0 && styles.pageBtnDisabled,
+                    ]}
+                    testID="positions-page-prev"
+                  >
+                    <Ionicons
+                      name="chevron-back"
+                      size={16}
+                      color={
+                        safePositionsPage === 0
+                          ? colors.textDim
+                          : colors.primary
+                      }
+                    />
+                  </Pressable>
+                  <Text style={styles.pageLabel} testID="positions-page-label">
+                    {safePositionsPage + 1} / {positionsPageCount}
+                  </Text>
+                  <Pressable
+                    onPress={() =>
+                      setPositionsPage((page) =>
+                        Math.min(positionsPageCount - 1, page + 1),
+                      )
+                    }
+                    disabled={safePositionsPage >= positionsPageCount - 1}
+                    style={({ pressed }) => [
+                      styles.pageBtn,
+                      pressed && styles.pressed,
+                      safePositionsPage >= positionsPageCount - 1 &&
+                        styles.pageBtnDisabled,
+                    ]}
+                    testID="positions-page-next"
+                  >
+                    <Ionicons
+                      name="chevron-forward"
+                      size={16}
+                      color={
+                        safePositionsPage >= positionsPageCount - 1
+                          ? colors.textDim
+                          : colors.primary
+                      }
+                    />
+                  </Pressable>
+                </View>
+              ) : null}
             </View>
           ) : null}
         </View>
@@ -654,6 +874,8 @@ export function PortfolioHoldingsScreen({
           <ActivityIndicator color={colors.primary} style={{ marginTop: space.md }} />
         ) : sortedHoldings.length === 0 ? (
           <Text style={styles.empty}>No holdings yet</Text>
+        ) : filteredHoldings.length === 0 ? (
+          <Text style={styles.empty}>No positions match that search</Text>
         ) : (
           pagedHoldings.map((row) => (
             <View
@@ -683,44 +905,74 @@ export function PortfolioHoldingsScreen({
                 </Text>
               </View>
               <View style={styles.rowActions}>
-                <Pressable
-                  onPress={() => onEditRow(row)}
-                  hitSlop={8}
-                  style={({ pressed }) => [
-                    styles.iconBtn,
-                    pressed && styles.pressed,
-                  ]}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Edit ${row.symbol}`}
-                  testID={`holding-edit-${row.symbol}`}
-                >
-                  <Ionicons
-                    name="create-outline"
-                    size={20}
-                    color={colors.primary}
-                  />
-                </Pressable>
-                <Pressable
-                  onPress={() => onRemove(row.id)}
-                  hitSlop={8}
-                  style={({ pressed }) => [
-                    styles.iconBtn,
-                    pressed && styles.pressed,
-                  ]}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Remove ${row.symbol}`}
-                  testID={`holding-remove-${row.symbol}`}
-                >
-                  <Ionicons
-                    name="trash-outline"
-                    size={20}
-                    color={colors.risk}
-                  />
-                </Pressable>
+                {pendingRemoveId === row.id ? (
+                  <>
+                    <Pressable
+                      onPress={cancelPendingRemove}
+                      hitSlop={8}
+                      style={({ pressed }) => [
+                        styles.inlineConfirmBtn,
+                        pressed && styles.pressed,
+                      ]}
+                      testID={`holding-remove-cancel-${row.symbol}`}
+                    >
+                      <Text style={styles.inlineConfirmCancel}>Cancel</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => confirmPendingRemove(row)}
+                      hitSlop={8}
+                      style={({ pressed }) => [
+                        styles.inlineConfirmBtn,
+                        pressed && styles.pressed,
+                      ]}
+                      testID={`holding-remove-confirm-${row.symbol}`}
+                    >
+                      <Text style={styles.inlineConfirmRemove}>Remove</Text>
+                    </Pressable>
+                  </>
+                ) : (
+                  <>
+                    <Pressable
+                      onPress={() => onEditRow(row)}
+                      hitSlop={8}
+                      style={({ pressed }) => [
+                        styles.iconBtn,
+                        pressed && styles.pressed,
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Edit ${row.symbol}`}
+                      testID={`holding-edit-${row.symbol}`}
+                    >
+                      <Ionicons
+                        name="create-outline"
+                        size={20}
+                        color={colors.primary}
+                      />
+                    </Pressable>
+                    <Pressable
+                      onPress={() => onRemove(row)}
+                      hitSlop={8}
+                      style={({ pressed }) => [
+                        styles.iconBtn,
+                        pressed && styles.pressed,
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove ${row.symbol}`}
+                      testID={`holding-remove-${row.symbol}`}
+                    >
+                      <Ionicons
+                        name="trash-outline"
+                        size={20}
+                        color={colors.risk}
+                      />
+                    </Pressable>
+                  </>
+                )}
               </View>
             </View>
           ))
         )}
+        </View>
       </ScrollView>
     </View>
   );
@@ -755,13 +1007,6 @@ const styles = StyleSheet.create({
   scroll: {
     paddingHorizontal: space.lg,
     paddingBottom: 56,
-  },
-  eyebrow: {
-    fontFamily: fonts.mono,
-    fontSize: 11,
-    color: colors.primary,
-    letterSpacing: 1,
-    marginBottom: 6,
   },
   title: {
     fontFamily: fonts.displayBold,
@@ -875,7 +1120,9 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     borderRadius: radius.md,
     paddingVertical: 12,
+    paddingHorizontal: 8,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   backupBtnDisabled: {
     opacity: 0.5,
@@ -884,6 +1131,7 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bodyMedium,
     fontSize: 13,
     color: colors.text,
+    textAlign: 'center',
   },
   backupHint: {
     fontFamily: fonts.body,
@@ -896,16 +1144,45 @@ const styles = StyleSheet.create({
   listHeader: {
     marginTop: space.lg,
     marginBottom: space.md,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: space.md,
+    gap: space.sm,
+    zIndex: 2,
   },
   listTitle: {
     fontFamily: fonts.bodyMedium,
     fontSize: 14,
     color: colors.textMuted,
+    flexShrink: 0,
+  },
+  listToolsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+    flexWrap: 'nowrap',
+    gap: 8,
+    zIndex: 2,
+  },
+  positionsSearchWrap: {
     flex: 1,
+    minWidth: 64,
+    position: 'relative',
+    justifyContent: 'center',
+  },
+  positionsSearchIcon: {
+    position: 'absolute',
+    left: 8,
+    zIndex: 1,
+  },
+  positionsSearch: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.sm,
+    paddingLeft: 26,
+    paddingRight: 6,
+    paddingVertical: 7,
+    fontFamily: fonts.mono,
+    fontSize: 12,
+    color: colors.text,
   },
   pageRow: {
     flexDirection: 'row',
@@ -982,5 +1259,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.surfaceElevated,
+  },
+  inlineConfirmBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 8,
+  },
+  inlineConfirmCancel: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 13,
+    color: colors.textMuted,
+  },
+  inlineConfirmRemove: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 13,
+    color: colors.risk,
   },
 });

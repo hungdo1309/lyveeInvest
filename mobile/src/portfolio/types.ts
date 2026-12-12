@@ -33,6 +33,8 @@ export type SectorFeed = {
   symbol: string;
   shares: number;
   value: number;
+  /** Share of total portfolio value (0–1). */
+  weight: number;
   /** Share of this sector's value (0–1). */
   weightInSector: number;
 };

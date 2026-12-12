@@ -148,9 +148,10 @@ export function sectorExposures(holdings: Holding[]): SectorExposure[] {
           symbol: row.symbol,
           shares: row.shares,
           value: row.value,
+          weight: total > 0 ? row.value / total : 0,
           weightInSector: data.value > 0 ? row.value / data.value : 0,
         }))
-        .sort((a, b) => b.value - a.value),
+        .sort((a, b) => b.weight - a.weight),
     }))
     .sort((a, b) => b.weight - a.weight);
 }

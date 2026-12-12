@@ -45,7 +45,6 @@ import { OtherAppsLink } from './src/components/OtherAppsLink';
 import { OtherAppsScreen } from './src/components/OtherAppsScreen';
 import { HelpLink } from './src/components/HelpLink';
 import { HelpScreen } from './src/components/HelpScreen';
-import { PortfolioLink } from './src/components/PortfolioLink';
 import { PortfolioOverviewScreen } from './src/components/PortfolioOverviewScreen';
 import { PortfolioHoldingsScreen } from './src/components/PortfolioHoldingsScreen';
 import { PriceChart } from './src/components/PriceChart';
@@ -89,8 +88,10 @@ export default function App() {
   );
   const [ownedHolding, setOwnedHolding] = useState<Holding | null>(null);
   const [holdingsReturn, setHoldingsReturn] = useState<'home' | 'portfolio'>(
-    'portfolio',
+    'home',
   );
+  const [portfolioRefreshToken, setPortfolioRefreshToken] = useState(0);
+  const [portfolioRefreshing, setPortfolioRefreshing] = useState(false);
   const [screen, setScreen] = useState<
     'home' | 'other-apps' | 'help' | 'portfolio' | 'portfolio-edit'
   >('home');
@@ -322,7 +323,6 @@ export default function App() {
     !selectedSymbol &&
     query.trim().length >= SEARCH_MIN_CHARS &&
     (searching || suggestions.length > 0);
-  const showEmptyState = !query.trim() && !data && !loading && !error;
   const wakeCopy = API_WAKE_LINES[wakeLineIndex] ?? API_WAKE_LINES[0];
   // Only block with the fun spinner when the host is actually slow/cold.
   const blockingOnWake = showWakeUi && !apiReady;
@@ -349,16 +349,6 @@ export default function App() {
           <OtherAppsScreen onBack={() => setScreen('home')} />
         ) : screen === 'help' ? (
           <HelpScreen onBack={() => setScreen('home')} />
-        ) : screen === 'portfolio' ? (
-          <PortfolioOverviewScreen
-            onBack={() => setScreen('home')}
-            onEdit={() => {
-              setHoldingDraft(null);
-              setHoldingsReturn('portfolio');
-              setScreen('portfolio-edit');
-            }}
-            onOpenTicker={openTickerFromPortfolio}
-          />
         ) : screen === 'portfolio-edit' ? (
           <PortfolioHoldingsScreen
             onBack={() => {
@@ -367,7 +357,7 @@ export default function App() {
             }}
             onDone={() => {
               setHoldingDraft(null);
-              setScreen('portfolio');
+              setScreen('home');
             }}
             onOpenTicker={openTickerFromPortfolio}
             initialPick={holdingDraft}
@@ -379,15 +369,19 @@ export default function App() {
           keyboardShouldPersistTaps="handled"
           scrollEnabled={!chartScrubbing}
           refreshControl={
-            selectedSymbol ? (
-              <RefreshControl
-                refreshing={refreshing}
-                onRefresh={onPullRefresh}
-                tintColor={colors.primary}
-                colors={[colors.primary]}
-                progressBackgroundColor={colors.surface}
-              />
-            ) : undefined
+            <RefreshControl
+              refreshing={selectedSymbol ? refreshing : portfolioRefreshing}
+              onRefresh={() => {
+                if (selectedSymbol) {
+                  onPullRefresh();
+                  return;
+                }
+                setPortfolioRefreshToken((token) => token + 1);
+              }}
+              tintColor={colors.primary}
+              colors={[colors.primary]}
+              progressBackgroundColor={colors.surface}
+            />
           }
           testID="home-scroll"
         >
@@ -410,7 +404,6 @@ export default function App() {
           </View>
 
           <View style={styles.menuLinks}>
-            <PortfolioLink onPress={() => setScreen('portfolio')} />
             <HelpLink onPress={() => setScreen('help')} />
             <OtherAppsLink onPress={() => setScreen('other-apps')} />
           </View>
@@ -473,6 +466,21 @@ export default function App() {
             </View>
           ) : null}
 
+          {!selectedSymbol ? (
+            <PortfolioOverviewScreen
+              embedded
+              refreshToken={portfolioRefreshToken}
+              onBusyChange={setPortfolioRefreshing}
+              onScrubbingChange={setChartScrubbing}
+              onEdit={() => {
+                setHoldingDraft(null);
+                setHoldingsReturn('home');
+                setScreen('portfolio-edit');
+              }}
+              onOpenTicker={openTickerFromPortfolio}
+            />
+          ) : null}
+
           {loading ? (
             <View style={styles.statusBox} testID="loading-state">
               <ActivityIndicator color={colors.primary} />
@@ -511,19 +519,6 @@ export default function App() {
               >
                 <Text style={styles.retryText}>Try again</Text>
               </Pressable>
-            </View>
-          ) : null}
-
-          {showEmptyState ? (
-            <View style={styles.emptyState} testID="empty-state">
-              <View style={styles.emptyIcon}>
-                <Text style={styles.emptyIconText}>LI</Text>
-              </View>
-              <Text style={styles.emptyTitle}>Quick stock signal</Text>
-              <Text style={styles.emptyBody}>
-                Search any ticker to see asymmetry, valuation, and risk scores —
-                then a clear composite verdict.
-              </Text>
             </View>
           ) : null}
 

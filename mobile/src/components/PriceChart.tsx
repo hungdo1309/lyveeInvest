@@ -29,6 +29,16 @@ const RANGES: Array<{ key: ChartRange; label: string }> = [
   { key: 'all', label: 'ALL' },
 ];
 
+const COMPARE_AGO: Record<ChartRange, string> = {
+  '1d': '24h ago',
+  '1w': '1 week ago',
+  '1m': '1 month ago',
+  '3m': '3 months ago',
+  '1y': '1 year ago',
+  '5y': '5 years ago',
+  all: 'the beginning',
+};
+
 const CHART_HEIGHT = 180;
 const Y_AXIS_WIDTH = 52;
 const X_AXIS_HEIGHT = 22;
@@ -38,12 +48,26 @@ type ChartPoint = { t: number; close: number };
 type Coord = { x: number; y: number; t: number; close: number };
 
 type Props = {
-  ticker: string;
-  /** Live quote from the analyze snapshot. */
-  currentPrice: number | null;
+  ticker?: string;
+  /** Live quote or live portfolio total appended as the latest point. */
+  currentPrice?: number | null;
   refreshToken?: number;
   /** Parent can disable ScrollView while scrubbing so the drag doesn't die. */
   onScrubbingChange?: (scrubbing: boolean) => void;
+  /** When set, loads this series instead of a single ticker. */
+  seriesKey?: string;
+  loadChart?: (
+    range: ChartRange,
+    signal: AbortSignal,
+    refresh: boolean,
+  ) => Promise<ChartResponse>;
+  testID?: string;
+  /** Scrub label is the date and year, plus the time on intraday bars. */
+  dateOnlyScrub?: boolean;
+  /** Keep the percent, and name the range baseline (ago at rest, between dates while scrubbing). */
+  compareToStart?: boolean;
+  /** Leave room at the top right for a control sitting on the chart. */
+  headerInset?: boolean;
 };
 
 function formatMoney(value: number): string {
@@ -57,6 +81,9 @@ function formatMoney(value: number): string {
 
 function formatAxisPrice(value: number): string {
   const abs = Math.abs(value);
+  if (abs >= 1_000_000) {
+    return `$${(value / 1_000_000).toFixed(abs >= 10_000_000 ? 1 : 2)}M`;
+  }
   if (abs >= 1000) {
     return `$${(value / 1000).toFixed(abs >= 10000 ? 0 : 1)}k`;
   }
@@ -80,8 +107,68 @@ function formatAxisDate(ms: number, range: ChartRange): string {
   return d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
 }
 
-function formatScrubDate(ms: number, range: ChartRange): string {
+/** Midnight America/New_York for the ET calendar day of `nowMs`. */
+function etMidnightMs(nowMs: number): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date(nowMs));
+  const get = (type: string) =>
+    Number(parts.find((part) => part.type === type)?.value);
+  const year = get('year');
+  const month = get('month');
+  const day = get('day');
+  // Guess UTC for that civil date at 00:00 ET, then correct the offset.
+  let utc = Date.UTC(year, month - 1, day, 5, 0, 0);
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
+  for (let i = 0; i < 3; i += 1) {
+    const got = fmt.formatToParts(new Date(utc));
+    const g = (type: string) =>
+      Number(got.find((part) => part.type === type)?.value);
+    const desired = Date.UTC(year, month - 1, day, 0, 0);
+    const actual = Date.UTC(g('year'), g('month') - 1, g('day'), g('hour'), g('minute'));
+    utc += desired - actual;
+  }
+  return utc;
+}
+
+function formatScrubDate(
+  ms: number,
+  range: ChartRange,
+  dateOnly = false,
+): string {
   const d = new Date(ms);
+  if (dateOnly) {
+    const marketClock = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/New_York',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).format(d);
+    const dailyBar = marketClock === '00:00';
+    const date = d.toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      timeZone: dailyBar ? 'America/New_York' : undefined,
+    });
+    if (dailyBar) return date;
+    const time = d.toLocaleTimeString('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+    return `${date}, ${time}`;
+  }
   if (range === '1d') {
     return d.toLocaleString('en-US', {
       weekday: 'short',
@@ -148,9 +235,15 @@ function buildGeometry(
 
 export function PriceChart({
   ticker,
-  currentPrice,
+  currentPrice = null,
   refreshToken = 0,
   onScrubbingChange,
+  seriesKey,
+  loadChart,
+  testID = 'price-chart',
+  dateOnlyScrub = false,
+  compareToStart = false,
+  headerInset = false,
 }: Props) {
   const [range, setRange] = useState<ChartRange>('1d');
   const [plotWidth, setPlotWidth] = useState(0);
@@ -181,9 +274,12 @@ export function PriceChart({
     setError(null);
     setScrubIndex(null);
     onScrubbingChangeRef.current?.(false);
-    void fetchChart(ticker, range, controller.signal, {
-      refresh: forceRefresh,
-    })
+    const request = loadChart
+      ? loadChart(range, controller.signal, forceRefresh)
+      : ticker
+        ? fetchChart(ticker, range, controller.signal, { refresh: forceRefresh })
+        : Promise.reject(new Error('Chart unavailable'));
+    void request
       .then((body) => {
         if (!alive) return;
         setChart(body);
@@ -201,7 +297,7 @@ export function PriceChart({
       alive = false;
       controller.abort();
     };
-  }, [ticker, range, refreshToken]);
+  }, [ticker, range, refreshToken, seriesKey, loadChart]);
 
   const series = useMemo(() => {
     if (!chart || chart.points.length < 2) return null;
@@ -209,9 +305,23 @@ export function PriceChart({
       currentPrice != null && Number.isFinite(currentPrice)
         ? currentPrice
         : null;
-    return live != null
-      ? [...chart.points, { t: Date.now(), close: live }]
-      : chart.points;
+    if (live == null) return chart.points;
+    const points = chart.points;
+    const last = points[points.length - 1];
+    const now = Date.now();
+    const ageMs = now - last.t;
+    // Intraday: only invent "now" while the last bar is still fresh.
+    // After the close, keep the market bar's timestamp.
+    if (ageMs <= 20 * 60 * 1000) {
+      return [...points, { t: now, close: live }];
+    }
+    // Weekly/daily ranges often end days before today (Yahoo week bars).
+    // Pin the live spot on today's market date (midnight ET), not wall-clock
+    // 11pm, so scrubbing shows Dec 11, 2026 instead of 11:24 PM.
+    if (ageMs > 24 * 60 * 60 * 1000) {
+      return [...points, { t: etMidnightMs(now), close: live }];
+    }
+    return [...points.slice(0, -1), { t: last.t, close: live }];
   }, [chart, currentPrice]);
 
   const geometry = useMemo(() => {
@@ -228,8 +338,14 @@ export function PriceChart({
       : null;
 
   const baseline = chart?.first ?? null;
-  const liveClose = series?.[series.length - 1]?.close ?? null;
-  const displayClose = scrubPoint?.close ?? liveClose;
+  const seriesClose = series?.[series.length - 1]?.close ?? null;
+  // Spot value (live quote / portfolio total) stays fixed across range taps.
+  // Only scrubbing should change the headline number.
+  const spotClose =
+    currentPrice != null && Number.isFinite(currentPrice)
+      ? currentPrice
+      : null;
+  const displayClose = scrubPoint?.close ?? spotClose ?? seriesClose;
   const change =
     displayClose != null && baseline != null && baseline !== 0
       ? displayClose - baseline
@@ -239,9 +355,10 @@ export function PriceChart({
       ? (change / baseline) * 100
       : null;
   const up = (change ?? 0) >= 0;
-  // Chart color follows the live range result, not the scrubbed point.
+  // Chart color follows the spot-vs-range result, not the scrubbed point.
+  const colorClose = spotClose ?? seriesClose;
   const liveUp =
-    liveClose != null && baseline != null ? liveClose - baseline >= 0 : up;
+    colorClose != null && baseline != null ? colorClose - baseline >= 0 : up;
   const stroke = liveUp ? colors.primary : colors.risk;
 
   const yTicks = useMemo(() => {
@@ -318,26 +435,64 @@ export function PriceChart({
 
   const priceLabel =
     displayClose != null ? formatMoney(displayClose) : '—';
+  const changeText =
+    change == null
+      ? ''
+      : `${up ? '+' : '-'}$${Math.abs(change).toLocaleString('en-US', {
+          minimumFractionDigits: Math.abs(change) >= 1000 ? 0 : 2,
+          maximumFractionDigits: Math.abs(change) >= 1000 ? 0 : 2,
+        })}`;
   const changeLabel =
     change != null && changePct != null
-      ? `${up ? '+' : ''}${change.toFixed(2)} (${up ? '+' : ''}${changePct.toFixed(2)}%)`
+      ? `${changeText} (${up ? '+' : ''}${changePct.toFixed(2)}%)`
       : ' ';
   const scrubDateLabel =
-    scrubPoint != null ? formatScrubDate(scrubPoint.t, range) : null;
+    scrubPoint != null
+      ? formatScrubDate(scrubPoint.t, range, dateOnlyScrub)
+      : null;
+  const comparePhrase = (() => {
+    if (!compareToStart || change == null || changePct == null) return null;
+    if (scrubPoint != null && chart?.points[0] != null) {
+      const startMs = chart.points[0].t;
+      const endMs = scrubPoint.t;
+      let start = formatScrubDate(startMs, range, true);
+      let end = formatScrubDate(endMs, range, true);
+      // Drop the year only when the label also has a clock time, to keep
+      // "between … and …" on one line. Date-only ranges keep the year.
+      const hasTime = (label: string) => /\d:\d{2}/.test(label);
+      if (
+        hasTime(start) &&
+        hasTime(end) &&
+        new Date(startMs).getFullYear() === new Date(endMs).getFullYear()
+      ) {
+        start = start.replace(/, \d{4}/, '');
+        end = end.replace(/, \d{4}/, '');
+      }
+      return `between ${start} and ${end}`;
+    }
+    return `compared to ${COMPARE_AGO[range]}`;
+  })();
 
   return (
-    <View style={styles.card} testID="price-chart">
+    <View style={styles.card} testID={testID}>
       <View style={styles.header}>
-        <Text style={styles.price}>{priceLabel}</Text>
-        <Text
-          style={[
-            styles.change,
-            { color: up ? colors.primary : colors.risk },
-          ]}
-        >
-          {changeLabel}
-        </Text>
-        {scrubDateLabel ? (
+        <View style={headerInset ? styles.headerInset : null}>
+          <Text style={styles.price}>{priceLabel}</Text>
+          <Text
+            style={[
+              styles.change,
+              { color: up ? colors.primary : colors.risk },
+            ]}
+          >
+            {changeLabel}
+          </Text>
+        </View>
+        {comparePhrase ? (
+          <Text style={styles.compareTo} numberOfLines={1}>
+            {comparePhrase}
+          </Text>
+        ) : null}
+        {scrubDateLabel && !compareToStart ? (
           <Text style={styles.scrubDate}>{scrubDateLabel}</Text>
         ) : null}
       </View>
@@ -361,7 +516,7 @@ export function PriceChart({
             ) : geometry && plotWidth > 0 ? (
               <Svg width={plotWidth} height={CHART_HEIGHT}>
                 <Defs>
-                  <LinearGradient id="chartFill" x1="0" y1="0" x2="0" y2="1">
+                  <LinearGradient id={`${testID}-fill`} x1="0" y1="0" x2="0" y2="1">
                     <Stop offset="0" stopColor={stroke} stopOpacity={0.28} />
                     <Stop offset="1" stopColor={stroke} stopOpacity={0.02} />
                   </LinearGradient>
@@ -385,7 +540,7 @@ export function PriceChart({
                     />
                   );
                 })}
-                <Path d={geometry.area} fill="url(#chartFill)" />
+                <Path d={geometry.area} fill={`url(#${testID}-fill)`} />
                 <Path
                   d={geometry.line}
                   stroke={stroke}
@@ -478,7 +633,7 @@ export function PriceChart({
                 active && styles.rangeBtnActive,
                 pressed && styles.pressed,
               ]}
-              testID={`chart-range-${item.key}`}
+              testID={`${testID}-range-${item.key}`}
             >
               <Text
                 style={[styles.rangeText, active && styles.rangeTextActive]}
@@ -505,6 +660,9 @@ const styles = StyleSheet.create({
   header: {
     marginBottom: space.md,
   },
+  headerInset: {
+    paddingRight: 72,
+  },
   price: {
     fontFamily: fonts.monoBold,
     fontSize: 28,
@@ -514,6 +672,13 @@ const styles = StyleSheet.create({
     fontFamily: fonts.mono,
     fontSize: 13,
     marginTop: 4,
+  },
+  compareTo: {
+    fontFamily: fonts.body,
+    fontSize: 13,
+    color: colors.textMuted,
+    marginTop: 4,
+    alignSelf: 'stretch',
   },
   scrubDate: {
     fontFamily: fonts.body,

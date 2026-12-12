@@ -156,53 +156,13 @@ function parseCsvBackup(raw: string): Holding[] {
   return holdings;
 }
 
-/** Still accepts older JSON backups so prior exports are not stranded. */
-function parseJsonBackup(raw: string): Holding[] {
-  const parsed = JSON.parse(raw) as unknown;
-  let rows: unknown[] = [];
-  if (Array.isArray(parsed)) {
-    rows = parsed;
-  } else if (parsed && typeof parsed === 'object') {
-    const bag = parsed as { holdings?: unknown };
-    if (!Array.isArray(bag.holdings)) {
-      throw new Error('Backup file has no holdings list');
-    }
-    rows = bag.holdings;
-  } else {
-    throw new Error('Backup file is not valid JSON');
-  }
-
-  const holdings: Holding[] = [];
-  const seen = new Set<string>();
-  for (const row of rows) {
-    if (!row || typeof row !== 'object') continue;
-    const item = row as Record<string, unknown>;
-    const next = normalizeHolding({
-      symbol: typeof item.symbol === 'string' ? item.symbol : '',
-      shares: typeof item.shares === 'number' ? item.shares : Number(item.shares),
-      name: typeof item.name === 'string' ? item.name : null,
-      price: null,
-      sector: null,
-      updatedAt: new Date(0).toISOString(),
-      id: null,
-    });
-    if (!next || seen.has(next.symbol)) continue;
-    seen.add(next.symbol);
-    holdings.push(next);
-  }
-  if (holdings.length === 0) {
-    throw new Error('No valid holdings found in backup');
-  }
-  return holdings;
-}
-
 export function parsePortfolioBackup(raw: string): Holding[] {
   const trimmed = raw.trim();
   if (!trimmed) {
-    throw new Error('Backup file is empty');
+    throw new Error('CSV file is empty');
   }
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-    return parseJsonBackup(trimmed);
+    throw new Error('Use a CSV file with columns symbol, name, and shares.');
   }
   return parseCsvBackup(trimmed);
 }
@@ -241,13 +201,7 @@ export async function exportPortfolioBackup(): Promise<number> {
 
 export async function importPortfolioBackup(): Promise<number> {
   const picked = await DocumentPicker.getDocumentAsync({
-    type: [
-      CSV_MIME,
-      'text/comma-separated-values',
-      'text/plain',
-      'application/json',
-      '*/*',
-    ],
+    type: [CSV_MIME, 'text/comma-separated-values', 'text/plain', '*/*'],
     copyToCacheDirectory: true,
     multiple: false,
   });

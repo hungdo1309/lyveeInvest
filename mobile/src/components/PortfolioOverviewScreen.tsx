@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -17,31 +17,63 @@ import {
   portfolioTotal,
   sectorExposures,
 } from '../portfolio/math';
+import {
+  applyPositionsSortSelection,
+  sortHoldingSlices,
+  type PositionsSortDir,
+  type PositionsSortKey,
+} from '../portfolio/positionsSort';
 import { refreshHoldingQuotes } from '../portfolio/refresh';
 import { loadHoldings } from '../portfolio/storage';
 import type { Holding } from '../portfolio/types';
 import { colors, fonts, radius, space } from '../theme/colors';
 import { PortfolioDonut } from './PortfolioDonut';
+import { PortfolioGrade } from './PortfolioGrade';
+import { PortfolioValueChart } from './PortfolioValueChart';
+import { PositionsSortDropdown } from './PositionsSortDropdown';
 
 const HOLDINGS_PAGE_SIZE = 5;
 
 type Props = {
-  onBack: () => void;
+  onBack?: () => void;
   onEdit: () => void;
   onOpenTicker: (symbol: string) => void;
+  /** Render inside the home screen, under ticker search. No back bar or nested scroll. */
+  embedded?: boolean;
+  refreshToken?: number;
+  onBusyChange?: (busy: boolean) => void;
+  onScrubbingChange?: (scrubbing: boolean) => void;
 };
 
-export function PortfolioOverviewScreen({ onBack, onEdit, onOpenTicker }: Props) {
+export function PortfolioOverviewScreen({
+  onBack,
+  onEdit,
+  onOpenTicker,
+  embedded = false,
+  refreshToken = 0,
+  onBusyChange,
+  onScrubbingChange,
+}: Props) {
+  const [chartMode, setChartMode] = useState<'pie' | 'value'>('pie');
   const [holdings, setHoldings] = useState<Holding[]>([]);
   const [ready, setReady] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [expandedSector, setExpandedSector] = useState<string | null>(null);
   const [holdingsPage, setHoldingsPage] = useState(0);
+  const [listSortKey, setListSortKey] = useState<PositionsSortKey>('value');
+  const [listSortDir, setListSortDir] = useState<PositionsSortDir>('desc');
+  const [listSortOpen, setListSortOpen] = useState(false);
+  const onBusyChangeRef = useRef(onBusyChange);
+  onBusyChangeRef.current = onBusyChange;
+  const seenRefreshToken = useRef(refreshToken);
 
   const hydrate = useCallback(async (options?: { force?: boolean; silent?: boolean }) => {
     const silent = options?.silent === true;
     const force = options?.force === true;
-    if (silent) setRefreshing(true);
+    if (silent) {
+      setRefreshing(true);
+      onBusyChangeRef.current?.(true);
+    }
     try {
       const rows = await loadHoldings();
       if (rows.length === 0) {
@@ -56,27 +88,59 @@ export function PortfolioOverviewScreen({ onBack, onEdit, onOpenTicker }: Props)
       setHoldings(updated);
     } finally {
       setReady(true);
-      if (silent) setRefreshing(false);
+      if (silent) {
+        setRefreshing(false);
+        onBusyChangeRef.current?.(false);
+      }
     }
   }, []);
+
+  useEffect(() => {
+    if (refreshToken === seenRefreshToken.current) return;
+    seenRefreshToken.current = refreshToken;
+    void hydrate({ force: true, silent: true });
+  }, [hydrate, refreshToken]);
 
   useEffect(() => {
     void hydrate({ force: false, silent: false });
   }, [hydrate]);
 
   const slices = useMemo(() => holdingSlices(holdings), [holdings]);
+  const sortedSlices = useMemo(
+    () => sortHoldingSlices(slices, listSortKey, listSortDir),
+    [slices, listSortKey, listSortDir],
+  );
   const sectors = useMemo(() => sectorExposures(holdings), [holdings]);
   const total = useMemo(() => portfolioTotal(holdings), [holdings]);
+  const liveTotal = useMemo(() => {
+    if (holdings.length === 0) return null;
+    let sum = 0;
+    for (const row of holdings) {
+      if (row.price == null || !Number.isFinite(row.price)) return null;
+      sum += row.price * row.shares;
+    }
+    return sum;
+  }, [holdings]);
+  const chartHoldings = useMemo(
+    () => holdings.map((row) => ({ symbol: row.symbol, shares: row.shares })),
+    [holdings],
+  );
 
   const holdingsPageCount = Math.max(
     1,
-    Math.ceil(slices.length / HOLDINGS_PAGE_SIZE),
+    Math.ceil(sortedSlices.length / HOLDINGS_PAGE_SIZE),
   );
   const safeHoldingsPage = Math.min(holdingsPage, holdingsPageCount - 1);
-  const pagedSlices = slices.slice(
+  const pagedSlices = sortedSlices.slice(
     safeHoldingsPage * HOLDINGS_PAGE_SIZE,
     safeHoldingsPage * HOLDINGS_PAGE_SIZE + HOLDINGS_PAGE_SIZE,
   );
+
+  const onSelectListSort = (key: PositionsSortKey) => {
+    const next = applyPositionsSortSelection(listSortKey, listSortDir, key);
+    setListSortKey(next.key);
+    setListSortDir(next.dir);
+  };
 
   useEffect(() => {
     if (holdingsPage > holdingsPageCount - 1) {
@@ -84,42 +148,31 @@ export function PortfolioOverviewScreen({ onBack, onEdit, onOpenTicker }: Props)
     }
   }, [holdingsPage, holdingsPageCount]);
 
-  return (
-    <View style={styles.screen} testID="portfolio-overview-screen">
-      <View style={styles.topBar}>
-        <Pressable
-          onPress={onBack}
-          hitSlop={10}
-          style={({ pressed }) => pressed && styles.pressed}
-          testID="portfolio-overview-back"
-        >
-          <Text style={styles.backText}>‹ Back</Text>
-        </Pressable>
-      </View>
-
-      <ScrollView
-        contentContainerStyle={styles.scroll}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={() => void hydrate({ force: true, silent: true })}
-            tintColor={colors.primary}
-            colors={[colors.primary]}
-            progressBackgroundColor={colors.surface}
-          />
-        }
-      >
-        <Text style={styles.eyebrow}>Your portfolio</Text>
+  const body = (
+    <>
         <View style={styles.titleRow}>
-          <Text style={styles.title}>What you own</Text>
-          <Pressable
-            onPress={onEdit}
-            hitSlop={10}
-            style={({ pressed }) => [styles.editBtn, pressed && styles.pressed]}
-            testID="portfolio-edit-holdings"
-          >
-            <Text style={styles.editText}>Edit holdings</Text>
-          </Pressable>
+          <View style={styles.titleCopy}>
+            <Text style={styles.title}>Current holdings</Text>
+            {chartMode === 'value' ? (
+              <Text style={styles.titleLead}>
+                Compares the total value of the shares you hold today. Not
+                profit or loss.
+              </Text>
+            ) : null}
+          </View>
+          {ready && holdings.length > 0 ? (
+            <Pressable
+              onPress={onEdit}
+              hitSlop={10}
+              style={({ pressed }) => [
+                styles.editBtn,
+                pressed && styles.pressed,
+              ]}
+              testID="portfolio-edit-holdings"
+            >
+              <Text style={styles.editText}>Edit holdings</Text>
+            </Pressable>
+          ) : null}
         </View>
 
         {!ready ? (
@@ -146,8 +199,117 @@ export function PortfolioOverviewScreen({ onBack, onEdit, onOpenTicker }: Props)
           </View>
         ) : (
           <>
+            <View style={styles.chartFrame}>
+            {chartMode === 'pie' ? (
+              <PortfolioGrade
+                holdings={holdings}
+                refreshToken={refreshToken}
+              />
+            ) : null}
+            <View style={styles.chartSwitch}>
+              {(
+                [
+                  { key: 'pie', icon: 'pie-chart' },
+                  { key: 'value', icon: 'analytics' },
+                ] as const
+              ).map((item) => {
+                const active = chartMode === item.key;
+                return (
+                  <Pressable
+                    key={item.key}
+                    onPress={() => setChartMode(item.key)}
+                    accessibilityLabel={item.key === 'pie' ? 'Pie' : 'Value'}
+                    hitSlop={4}
+                    style={({ pressed }) => [
+                      styles.chartSwitchBtn,
+                      active && styles.chartSwitchBtnActive,
+                      pressed && styles.pressed,
+                    ]}
+                    testID={`portfolio-chart-${item.key}`}
+                  >
+                    <Ionicons
+                      name={item.icon}
+                      size={18}
+                      color={active ? colors.primary : colors.textDim}
+                    />
+                  </Pressable>
+                );
+              })}
+            </View>
+            {chartMode === 'value' ? (
+              <PortfolioValueChart
+                holdings={chartHoldings}
+                liveTotal={liveTotal ?? (total > 0 ? total : null)}
+                refreshToken={refreshToken}
+                onScrubbingChange={onScrubbingChange}
+              />
+            ) : (
             <View style={styles.card}>
               <PortfolioDonut slices={slices} total={total} currency="USD" />
+              <View style={styles.sliceToolbar}>
+                <PositionsSortDropdown
+                  sortKey={listSortKey}
+                  sortDir={listSortDir}
+                  open={listSortOpen}
+                  onOpenChange={setListSortOpen}
+                  onSelect={onSelectListSort}
+                  testID="overview-positions-sort"
+                />
+                {holdingsPageCount > 1 ? (
+                  <View style={styles.pageRow}>
+                    <Pressable
+                      onPress={() =>
+                        setHoldingsPage((page) => Math.max(0, page - 1))
+                      }
+                      disabled={safeHoldingsPage === 0}
+                      style={({ pressed }) => [
+                        styles.pageBtn,
+                        pressed && styles.pressed,
+                        safeHoldingsPage === 0 && styles.pageBtnDisabled,
+                      ]}
+                      testID="holdings-page-prev"
+                    >
+                      <Ionicons
+                        name="chevron-back"
+                        size={18}
+                        color={
+                          safeHoldingsPage === 0
+                            ? colors.textDim
+                            : colors.primary
+                        }
+                      />
+                    </Pressable>
+                    <Text style={styles.pageLabel} testID="holdings-page-label">
+                      {safeHoldingsPage + 1} / {holdingsPageCount}
+                    </Text>
+                    <Pressable
+                      onPress={() =>
+                        setHoldingsPage((page) =>
+                          Math.min(holdingsPageCount - 1, page + 1),
+                        )
+                      }
+                      disabled={safeHoldingsPage >= holdingsPageCount - 1}
+                      style={({ pressed }) => [
+                        styles.pageBtn,
+                        pressed && styles.pressed,
+                        safeHoldingsPage >= holdingsPageCount - 1 &&
+                          styles.pageBtnDisabled,
+                      ]}
+                      testID="holdings-page-next"
+                    >
+                      <Ionicons
+                        name="chevron-forward"
+                        size={18}
+                        color={
+                          safeHoldingsPage >= holdingsPageCount - 1
+                            ? colors.textDim
+                            : colors.primary
+                        }
+                      />
+                    </Pressable>
+                  </View>
+                ) : null}
+              </View>
               <View style={styles.sliceList}>
                 {pagedSlices.map((slice) => (
                   <View key={slice.id} style={styles.sliceRow}>
@@ -176,60 +338,8 @@ export function PortfolioOverviewScreen({ onBack, onEdit, onOpenTicker }: Props)
                   </View>
                 ))}
               </View>
-              {holdingsPageCount > 1 ? (
-                <View style={styles.pageRow}>
-                  <Pressable
-                    onPress={() =>
-                      setHoldingsPage((page) => Math.max(0, page - 1))
-                    }
-                    disabled={safeHoldingsPage === 0}
-                    style={({ pressed }) => [
-                      styles.pageBtn,
-                      pressed && styles.pressed,
-                      safeHoldingsPage === 0 && styles.pageBtnDisabled,
-                    ]}
-                    testID="holdings-page-prev"
-                  >
-                    <Ionicons
-                      name="chevron-back"
-                      size={18}
-                      color={
-                        safeHoldingsPage === 0
-                          ? colors.textDim
-                          : colors.primary
-                      }
-                    />
-                  </Pressable>
-                  <Text style={styles.pageLabel} testID="holdings-page-label">
-                    {safeHoldingsPage + 1} / {holdingsPageCount}
-                  </Text>
-                  <Pressable
-                    onPress={() =>
-                      setHoldingsPage((page) =>
-                        Math.min(holdingsPageCount - 1, page + 1),
-                      )
-                    }
-                    disabled={safeHoldingsPage >= holdingsPageCount - 1}
-                    style={({ pressed }) => [
-                      styles.pageBtn,
-                      pressed && styles.pressed,
-                      safeHoldingsPage >= holdingsPageCount - 1 &&
-                        styles.pageBtnDisabled,
-                    ]}
-                    testID="holdings-page-next"
-                  >
-                    <Ionicons
-                      name="chevron-forward"
-                      size={18}
-                      color={
-                        safeHoldingsPage >= holdingsPageCount - 1
-                          ? colors.textDim
-                          : colors.primary
-                      }
-                    />
-                  </Pressable>
-                </View>
-              ) : null}
+            </View>
+            )}
             </View>
 
             <View style={styles.card}>
@@ -321,6 +431,43 @@ export function PortfolioOverviewScreen({ onBack, onEdit, onOpenTicker }: Props)
             </View>
           </>
         )}
+    </>
+  );
+
+  if (embedded) {
+    return (
+      <View style={styles.embedded} testID="portfolio-overview-embedded">
+        {body}
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.screen} testID="portfolio-overview-screen">
+      <View style={styles.topBar}>
+        <Pressable
+          onPress={onBack}
+          hitSlop={10}
+          style={({ pressed }) => pressed && styles.pressed}
+          testID="portfolio-overview-back"
+        >
+          <Text style={styles.backText}>‹ Back</Text>
+        </Pressable>
+      </View>
+
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void hydrate({ force: true, silent: true })}
+            tintColor={colors.primary}
+            colors={[colors.primary]}
+            progressBackgroundColor={colors.surface}
+          />
+        }
+      >
+        {body}
       </ScrollView>
     </View>
   );
@@ -330,6 +477,9 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: colors.background,
+  },
+  embedded: {
+    marginTop: space.lg,
   },
   topBar: {
     flexDirection: 'row',
@@ -343,6 +493,31 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bodyMedium,
     fontSize: 16,
     color: colors.primary,
+  },
+  chartFrame: {
+    position: 'relative',
+  },
+  chartSwitch: {
+    position: 'absolute',
+    top: 10,
+    right: 10,
+    zIndex: 2,
+    flexDirection: 'row',
+    gap: 6,
+  },
+  chartSwitchBtn: {
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  chartSwitchBtnActive: {
+    backgroundColor: colors.primaryMuted,
+    borderColor: colors.primary,
   },
   titleRow: {
     flexDirection: 'row',
@@ -370,18 +545,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.lg,
     paddingBottom: 56,
   },
-  eyebrow: {
-    fontFamily: fonts.mono,
-    fontSize: 11,
-    color: colors.primary,
-    letterSpacing: 1,
-    marginBottom: 6,
+  titleCopy: {
+    flex: 1,
+    gap: 4,
   },
   title: {
-    flex: 1,
     fontFamily: fonts.displayBold,
     fontSize: 28,
     color: colors.text,
+  },
+  titleLead: {
+    fontFamily: fonts.body,
+    fontSize: 13,
+    color: colors.textMuted,
   },
   empty: {
     backgroundColor: colors.surface,
@@ -423,16 +599,24 @@ const styles = StyleSheet.create({
     padding: space.lg,
     marginBottom: space.lg,
   },
-  sliceList: {
-    gap: space.sm,
+  sliceToolbar: {
     marginTop: space.lg,
-  },
-  pageRow: {
-    marginTop: space.md,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'space-between',
     gap: space.md,
+    zIndex: 4,
+  },
+  sliceList: {
+    gap: space.sm,
+    marginTop: space.md,
+  },
+  pageRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: space.md,
+    marginLeft: 'auto',
   },
   pageBtn: {
     width: 36,
