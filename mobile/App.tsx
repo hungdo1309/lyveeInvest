@@ -339,10 +339,10 @@ export default function App() {
               resizeMode="cover"
             />
             <ActivityIndicator color={colors.primary} size="large" />
-            <Text style={styles.wakeTitle}>Getting fresh market data</Text>
+            <Text style={styles.wakeTitle}>Hang tight, markets incoming</Text>
             <Text style={styles.wakeLine}>{wakeCopy}</Text>
             <Text style={styles.wakeHint}>
-              Finnhub & Yahoo Finance · usually under a minute on free hosting
+              Market data from Finnhub & Yahoo Finance
             </Text>
           </View>
         ) : screen === 'other-apps' ? (
@@ -585,6 +585,7 @@ export default function App() {
 
               <Text style={styles.sectionLabel}>Price chart</Text>
               <PriceChart
+                key={data.ticker}
                 ticker={data.ticker}
                 currentPrice={data.snapshot.price}
                 refreshToken={chartNonce}

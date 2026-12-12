@@ -25,14 +25,14 @@ const API_BASE = (process.env.EXPO_PUBLIC_API_URL || defaultHost()).replace(/\/$
 export const API_WAKE_MESSAGE =
   'Refreshing with the latest from Finnhub & Yahoo Finance — hang tight a moment.';
 
-/** Rotating copy while the free API host wakes / first health check runs. */
+/** Rotating copy while the first market-data request is still loading. */
 export const API_WAKE_LINES = [
-  'Warming up the market pipes…',
-  'Refreshing with Finnhub & Yahoo Finance…',
-  'Waking the data server (it naps on free tier)…',
-  'Shaking hands with Finnhub & Yahoo…',
-  'Brewing a fresh batch of quotes…',
-  'Almost there — latest market data incoming…',
+  'Asking Finnhub & Yahoo what’s moving today…',
+  'Chasing down fresh prices…',
+  'Polishing the charts until they shine…',
+  'Counting candles, one bar at a time…',
+  'Scooping up the latest quotes…',
+  'Almost there — the numbers are on their way…',
 ] as const;
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {

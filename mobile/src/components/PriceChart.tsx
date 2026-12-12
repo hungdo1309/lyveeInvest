@@ -152,7 +152,7 @@ export function PriceChart({
   refreshToken = 0,
   onScrubbingChange,
 }: Props) {
-  const [range, setRange] = useState<ChartRange>('1m');
+  const [range, setRange] = useState<ChartRange>('1d');
   const [plotWidth, setPlotWidth] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
