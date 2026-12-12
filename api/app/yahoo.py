@@ -58,7 +58,8 @@ def _chart_window_ms(range_key: str, now_ms: int) -> tuple[int | None, int | Non
         return now_ms - 365 * day, now_ms - 90 * day
     if range_key == "5y":
         return now_ms - 5 * 365 * day, now_ms - 365 * day
-    return None, now_ms - 5 * 365 * day
+    # ALL is the full history through the latest bar.
+    return None, None
 
 
 def _clip_chart_window(
