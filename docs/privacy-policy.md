@@ -42,8 +42,8 @@ We do not ask you to submit your name, email, or payment card inside the App for
 
 Market data shown in the App is obtained through third-party sources, including:
 
-- **Finnhub** — typically used for quotes and company fundamentals (for example price, sector, valuation and risk-related metrics)
-- **Yahoo Finance** — typically used for charts, search, and related market history where available
+- **Yahoo Finance** — used first for quotes, company fundamentals, charts, search, and market history
+- **Finnhub** — used only when Yahoo cannot return a needed quote or fundamental field
 
 Their availability, accuracy, delay, and terms of use may change and are outside our control. Those providers receive the ticker or query needed to fulfill the request, along with ordinary technical connection data. Their own privacy policies apply to how they process that information.
 

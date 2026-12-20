@@ -86,6 +86,8 @@ export function PortfolioOverviewScreen({
       if (!force) setHoldings(rows);
       const updated = await refreshHoldingQuotes(rows, { force });
       setHoldings(updated);
+    } catch {
+      // Keep the last saved prices if the host is still waking or a quote fails.
     } finally {
       setReady(true);
       if (silent) {

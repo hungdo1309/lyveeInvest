@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Image,
   Keyboard,
   Pressable,
@@ -34,6 +35,7 @@ import {
   analyzeTicker,
   ensureApiAwake,
   isApiWakeError,
+  keepApiWarm,
   searchTickers,
 } from './src/api/client';
 import type { AnalyzeResponse, SearchResult } from './src/api/types';
@@ -45,6 +47,7 @@ import { OtherAppsLink } from './src/components/OtherAppsLink';
 import { OtherAppsScreen } from './src/components/OtherAppsScreen';
 import { HelpLink } from './src/components/HelpLink';
 import { HelpScreen } from './src/components/HelpScreen';
+import { ForceUpdateGate } from './src/components/ForceUpdateGate';
 import { PortfolioOverviewScreen } from './src/components/PortfolioOverviewScreen';
 import { PortfolioHoldingsScreen } from './src/components/PortfolioHoldingsScreen';
 import { PriceChart } from './src/components/PriceChart';
@@ -124,6 +127,17 @@ export default function App() {
       clearTimeout(slowTimer);
       controller.abort();
     };
+  }, []);
+
+  // On resume, start a silent wake if the host slept. No interval keep-alive,
+  // so an idle open app does not burn free instance hours.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active') {
+        void keepApiWarm();
+      }
+    });
+    return () => sub.remove();
   }, []);
 
   useEffect(() => {
@@ -329,6 +343,7 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
+      <ForceUpdateGate />
       <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
         <StatusBar style="light" />
         {blockingOnWake ? (

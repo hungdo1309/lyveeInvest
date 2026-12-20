@@ -95,6 +95,28 @@ export async function ensureApiAwake(
   return { ok: false };
 }
 
+/**
+ * Quiet resume ping. Starts a wake if the host slept, without blocking the UI.
+ * Skips if a recent health check already succeeded.
+ */
+export async function keepApiWarm(): Promise<void> {
+  if (Date.now() < apiAwakeUntil) return;
+  const attempt = new AbortController();
+  const timer = setTimeout(() => attempt.abort(), 50_000);
+  try {
+    const response = await fetch(`${API_BASE}/api/health`, {
+      signal: attempt.signal,
+    });
+    if (response.ok) {
+      apiAwakeUntil = Date.now() + 12 * 60_000;
+    }
+  } catch {
+    // Resume ping is best-effort.
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export type ChartRange = '1d' | '1w' | '1m' | '3m' | '1y' | '5y' | 'all';
 
 export type ChartPoint = {
@@ -125,6 +147,48 @@ const chartCache = new Map<string, CacheEntry<ChartResponse>>();
 
 export function getApiBaseUrl(): string {
   return API_BASE;
+}
+
+export type AppUpdateConfig = {
+  minAndroidVersionCode?: number;
+  minIosBuildNumber?: number;
+  minAppVersion?: string;
+  message?: string;
+  iosAppStoreId?: string;
+};
+
+function toOptionalPositiveInt(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return Math.floor(value);
+  }
+  if (typeof value === 'string' && value.trim()) {
+    const n = Number.parseInt(value, 10);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return undefined;
+}
+
+/**
+ * Force-update thresholds from the API. Fail open on any error / empty payload
+ * so offline users are not hard-blocked.
+ */
+export async function fetchAppUpdateConfig(): Promise<AppUpdateConfig | null> {
+  try {
+    const response = await fetch(`${API_BASE}/api/app-update`);
+    if (!response.ok) return null;
+    const data = (await response.json()) as Record<string, unknown>;
+    return {
+      minAndroidVersionCode: toOptionalPositiveInt(data.minAndroidVersionCode),
+      minIosBuildNumber: toOptionalPositiveInt(data.minIosBuildNumber),
+      minAppVersion:
+        typeof data.minAppVersion === 'string' ? data.minAppVersion : undefined,
+      message: typeof data.message === 'string' ? data.message : undefined,
+      iosAppStoreId:
+        typeof data.iosAppStoreId === 'string' ? data.iosAppStoreId : undefined,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function readCache<T>(cache: Map<string, CacheEntry<T>>, key: string): T | null {
@@ -216,18 +280,41 @@ async function readError(response: Response): Promise<string> {
 }
 
 async function apiFetch(url: string, init?: RequestInit): Promise<Response> {
+  const signal =
+    init?.signal instanceof AbortSignal ? init.signal : undefined;
+
+  const once = async (): Promise<Response> => {
+    try {
+      return await fetch(url, init);
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw err;
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      if (looksLikeColdStart(undefined, message)) {
+        throw new Error(API_WAKE_MESSAGE);
+      }
+      throw err instanceof Error ? err : new Error(message);
+    }
+  };
+
   try {
-    return await fetch(url, init);
+    const response = await once();
+    if (response.ok || !looksLikeColdStart(response.status)) {
+      return response;
+    }
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
       throw err;
     }
-    const message = err instanceof Error ? err.message : String(err);
-    if (looksLikeColdStart(undefined, message)) {
-      throw new Error(API_WAKE_MESSAGE);
+    if (!(err instanceof Error) || err.message !== API_WAKE_MESSAGE) {
+      throw err;
     }
-    throw err instanceof Error ? err : new Error(message);
   }
+
+  // Sleeping host: wait for the wake, then try the real request once more.
+  await ensureApiAwake(signal);
+  return once();
 }
 
 export async function searchTickers(

@@ -30,7 +30,7 @@ The market-data API may sleep after idle time on the free hosting plan. The firs
 
 ### Where does market data come from?
 
-Finnhub and Yahoo Finance (via our API). Quotes/fundamentals typically from Finnhub; charts/search may use Yahoo. Scores are rule-based formulas—not AI-generated research and not investment advice.
+Yahoo Finance and Finnhub (via our API). Quotes and fundamentals come from Yahoo first; Finnhub fills only fields Yahoo cannot return. Charts and search use Yahoo. Scores are rule-based formulas—not AI-generated research and not investment advice.
 
 ### How do scores work?
 

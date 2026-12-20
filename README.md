@@ -8,7 +8,7 @@ Phone app for quick, **rule-based** stock snapshots and an on-device portfolio. 
 |---|---|
 | Mobile | Expo (React Native) |
 | API | FastAPI |
-| Data | Finnhub (quotes / fundamentals) + yfinance (Yahoo Finance charts) |
+| Data | yfinance (Yahoo Finance) first; Finnhub only for fields Yahoo cannot return |
 
 ## What it shows
 
@@ -70,7 +70,8 @@ mobile/       Expo app (snapshots + local portfolio)
    - **Runtime:** Docker (uses `api/Dockerfile`)
    - **Instance:** Free
    - **Health check path:** `/api/health`
-   - **Env var (recommended):** `FINNHUB_API_KEY` = free key from [finnhub.io](https://finnhub.io) — used for quote/fundamentals (Yahoo crumb often fails on Render; charts still use Yahoo)
+   - **Env var (recommended):** `FINNHUB_API_KEY` = free key from [finnhub.io](https://finnhub.io) — fallback only when Yahoo cannot return a needed quote or fundamental
+   - **Force update (optional):** set any of `MIN_ANDROID_VERSION_CODE`, `MIN_IOS_BUILD_NUMBER`, `MIN_APP_VERSION`, `FORCE_UPDATE_MESSAGE`, `IOS_APP_STORE_ID` — the app reads `/api/app-update` on launch and blocks older store builds (same pattern as LyVee). Leave unset to skip.
 4. After deploy, open `https://YOUR-SERVICE.onrender.com/api/health` (should show `"finnhub":"configured"` when the key is set).
 5. Point the phone at it in `mobile/.env`:
 
@@ -95,10 +96,12 @@ Production builds bake in `EXPO_PUBLIC_API_URL=https://lyveeinvest.onrender.com`
 
 ## Cost & performance notes
 
+- On resume the app pings `/api/health` once so a slept host can start waking before the next user request. No interval keep-alive, to spare free instance hours
 - API caches Yahoo ticker payloads (~2 min), search (~1 min), and charts (~2 min) in memory
 - Search requests news/lists are disabled; complementary PEG fetch skipped
 - Mobile aborts stale fetches, debounces search (450 ms, min 2 chars), and caches recent results
 - Portfolio holdings stay on-device (SQLite); CSV export/import for backup
+- Force update: `/api/app-update` + full-screen gate (fail-open if the API is unreachable)
 - Header uses a small `logo-96.png` instead of the full 1024 app icon
 
 Bundle ID: `com.lyveeinvest.app` (change before store submit if needed).

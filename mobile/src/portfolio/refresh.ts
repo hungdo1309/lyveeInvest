@@ -1,4 +1,4 @@
-import { fetchSnapshot } from '../api/client';
+import { API_WAKE_MESSAGE, ensureApiAwake, fetchSnapshot } from '../api/client';
 import { isQuoteStale, saveHoldings } from './storage';
 import type { Holding } from './types';
 
@@ -39,6 +39,14 @@ export async function refreshHoldingQuotes(
   const force = options?.force === true;
   const now = Date.now();
   let changed = false;
+  const needsNetwork = force || holdings.some((row) => isQuoteStale(row, now));
+
+  if (needsNetwork) {
+    const wake = await ensureApiAwake();
+    if (!wake.ok) {
+      throw new Error(API_WAKE_MESSAGE);
+    }
+  }
 
   const updated = await mapPool(holdings, REFRESH_CONCURRENCY, async (row) => {
     if (!force && !isQuoteStale(row, now)) {
@@ -55,7 +63,13 @@ export async function refreshHoldingQuotes(
         sector: snapshot.sector ?? row.sector,
         updatedAt: new Date().toISOString(),
       } satisfies Holding;
-    } catch {
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        (err.message === API_WAKE_MESSAGE || err.name === 'AbortError')
+      ) {
+        throw err;
+      }
       return { ...row, currency: 'USD' };
     }
   });
