@@ -5,7 +5,9 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import yfinance as yf
 
@@ -41,6 +43,7 @@ _CHART_RANGES: dict[str, tuple[str, str]] = {
 
 _MS_HOUR = 60 * 60 * 1000
 _MS_DAY = 24 * _MS_HOUR
+_ET = ZoneInfo("America/New_York")
 
 
 def _chart_window_ms(range_key: str, now_ms: int) -> tuple[int | None, int | None]:
@@ -75,6 +78,18 @@ def _clip_chart_window(
             continue
         clipped.append(point)
     return clipped
+
+
+def _latest_session_points(points: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not points:
+        return []
+    session_date = datetime.fromtimestamp(int(points[-1]["t"]) / 1000, _ET).date()
+    session: list[dict[str, Any]] = []
+    for point in points:
+        point_date = datetime.fromtimestamp(int(point["t"]) / 1000, _ET).date()
+        if point_date == session_date:
+            session.append(point)
+    return session
 
 
 def normalize_ticker(raw: str) -> str:
@@ -341,6 +356,80 @@ def _load_ticker_info(
     return info, warning, diag
 
 
+# Snapshot + scoring fields. Finnhub is consulted only when Yahoo left one empty.
+_NEEDED_NUMERIC_KEYS = (
+    "fiftyTwoWeekLow",
+    "fiftyTwoWeekHigh",
+    "marketCap",
+    "forwardPE",
+    "trailingPE",
+    "revenueGrowth",
+    "targetMeanPrice",
+    "beta",
+    "priceToBook",
+    "priceToSalesTrailing12Months",
+    "pegRatio",
+    "enterpriseToEbitda",
+    "twoHundredDayAverage",
+    "fiftyDayAverage",
+    "shortPercentOfFloat",
+    "profitMargins",
+    "debtToEquity",
+    "currentRatio",
+    "payoutRatio",
+)
+
+
+def _blank(value: Any) -> bool:
+    if value is None or value == "":
+        return True
+    return isinstance(value, float) and value != value
+
+
+def _has_price(info: dict[str, Any]) -> bool:
+    return _f(info, "currentPrice", "regularMarketPrice", "previousClose") is not None
+
+
+def _has_name(info: dict[str, Any]) -> bool:
+    return bool(info.get("shortName") or info.get("longName"))
+
+
+def _yahoo_missing_needed(info: dict[str, Any]) -> bool:
+    """True when Yahoo did not return a field the snapshot or scores use."""
+    if not _has_price(info) or not _has_name(info):
+        return True
+    if _f(info, "trailingAnnualDividendYield", "dividendYield") is None:
+        return True
+    if _blank(info.get("sector")) or _blank(info.get("industry")):
+        return True
+    return any(_f(info, key) is None for key in _NEEDED_NUMERIC_KEYS)
+
+
+def _fill_missing(info: dict[str, Any], extra: dict[str, Any]) -> bool:
+    """Copy Finnhub values only into keys Yahoo left empty. Returns True if anything changed."""
+    filled = False
+    yahoo_has_price = _has_price(info)
+    yahoo_has_name = _has_name(info)
+    yahoo_has_yield = _f(info, "trailingAnnualDividendYield", "dividendYield") is not None
+    price_keys = {"currentPrice", "regularMarketPrice", "previousClose"}
+    name_keys = {"shortName", "longName"}
+    yield_keys = {"trailingAnnualDividendYield", "dividendYield"}
+    for key, value in extra.items():
+        if key == "_source" or _blank(value):
+            continue
+        # Keep Yahoo's quote even when it used a sibling field name.
+        if key in price_keys and yahoo_has_price:
+            continue
+        if key in name_keys and yahoo_has_name:
+            continue
+        if key in yield_keys and yahoo_has_yield:
+            continue
+        if _blank(info.get(key)):
+            info[key] = value
+            filled = True
+    return filled
+
+
 def fetch_ticker_payload(ticker: str, *, bypass_cache: bool = False) -> dict[str, Any]:
     symbol = normalize_ticker(ticker)
     if not symbol:
@@ -356,43 +445,51 @@ def fetch_ticker_payload(ticker: str, *, bypass_cache: bool = False) -> dict[str
     yahoo_diag: dict[str, Any] | None = None
     info: dict[str, Any] = {}
 
-    # Prefer Finnhub for quote/fundamentals (works from Render; no Yahoo crumb).
-    if finnhub_api_key():
+    # Yahoo first. History/fast_info inside _load_ticker_info still count as Yahoo.
+    stock = yf.Ticker(symbol)
+    # Skip complementary timeseries fetch (trailingPegRatio). Scoring uses pegRatio.
+    try:
+        stock._quote._already_fetched_complementary = True  # type: ignore[attr-defined]
+    except Exception:
+        pass
+
+    try:
+        info, warning, yahoo_diag = _load_ticker_info(stock)
+        info = _slim_info(info)
+    except Exception as exc:  # noqa: BLE001 — Finnhub can still fill a failed Yahoo pull
+        yahoo_diag = _diagnose_yahoo_error(exc)
+        warning = "yahoo_degraded"
+        _log.warning("Yahoo fetch_ticker_payload failed: %s", yahoo_diag)
+        info = {}
+
+    yahoo_usable = _has_price(info) or _has_name(info)
+
+    # Finnhub only for gaps Yahoo could not fill.
+    if finnhub_api_key() and _yahoo_missing_needed(info):
         try:
             fh = fetch_finnhub_info(symbol)
         except Exception as exc:  # noqa: BLE001
             _log.warning("Finnhub fetch failed: %s: %s", type(exc).__name__, exc)
             fh = None
-        if fh:
-            info = _slim_info(fh)
-
-    # Yahoo fallback when Finnhub is unset or incomplete (charts still use Yahoo).
-    if not _f(info, "currentPrice", "regularMarketPrice", "previousClose"):
-        stock = yf.Ticker(symbol)
-        # Skip complementary timeseries fetch (trailingPegRatio). Scoring uses pegRatio.
-        try:
-            stock._quote._already_fetched_complementary = True  # type: ignore[attr-defined]
-        except Exception:
-            pass
-
-        try:
-            info, warning, yahoo_diag = _load_ticker_info(stock)
-            info = _slim_info(info)
-        except Exception as exc:  # noqa: BLE001 — surface Yahoo/cloud failures cleanly
-            diag = _diagnose_yahoo_error(exc)
-            _log.warning("Yahoo fetch_ticker_payload failed: %s", diag)
-            return {
-                "ok": False,
-                "error": (
-                    "Market data temporarily unavailable from the host "
-                    f"({type(exc).__name__}). Try again in a minute."
-                ),
-                "ticker": symbol,
-                "yahoo_diag": diag,
-            }
+        if fh and _fill_missing(info, fh):
+            info["_source"] = "yahoo+finnhub" if yahoo_usable else "finnhub"
+        elif yahoo_usable:
+            info["_source"] = "yahoo"
+    elif yahoo_usable:
+        info["_source"] = "yahoo"
 
     price = _f(info, "currentPrice", "regularMarketPrice", "previousClose")
     name = info.get("shortName") or info.get("longName")
+    if price is None and not name and yahoo_diag and not finnhub_api_key():
+        return {
+            "ok": False,
+            "error": (
+                "Market data temporarily unavailable from the host. "
+                "Try again in a minute."
+            ),
+            "ticker": symbol,
+            "yahoo_diag": yahoo_diag,
+        }
     if price is None and not name and not info.get("symbol"):
         hint = (
             "Set FINNHUB_API_KEY on the API host, or try again later."
@@ -544,7 +641,10 @@ def fetch_chart_history(
             continue
         points.append({"t": t_ms, "close": round(price, 4)})
 
-    points = _clip_chart_window(points, key, int(time.time() * 1000))
+    raw_points = points
+    points = _clip_chart_window(raw_points, key, int(time.time() * 1000))
+    if key == "1d" and len(points) < 2:
+        points = _latest_session_points(raw_points)
 
     if len(points) < 2:
         return {

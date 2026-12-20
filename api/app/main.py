@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query
@@ -52,6 +53,47 @@ async def health() -> dict[str, str]:
     return {
         "status": "ok",
         "finnhub": "configured" if finnhub_api_key() else "missing",
+    }
+
+
+def _optional_positive_int(raw: str | None) -> int | None:
+    if raw is None:
+        return None
+    trimmed = raw.strip()
+    if not trimmed:
+        return None
+    try:
+        value = int(trimmed, 10)
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
+@app.get("/api/app-update")
+async def app_update() -> dict[str, Any]:
+    """
+    Force-update thresholds for the mobile app (same idea as LyVee).
+
+    Set any of these env vars on the API host when you need to block old builds:
+      MIN_ANDROID_VERSION_CODE, MIN_IOS_BUILD_NUMBER, MIN_APP_VERSION,
+      FORCE_UPDATE_MESSAGE, IOS_APP_STORE_ID
+
+    Unset / empty / 0 = that check is skipped. Clients fail open if this
+    endpoint errors or returns empty thresholds.
+    """
+    min_app_version = (os.getenv("MIN_APP_VERSION") or "").strip() or None
+    message = (os.getenv("FORCE_UPDATE_MESSAGE") or "").strip() or None
+    ios_app_store_id = (os.getenv("IOS_APP_STORE_ID") or "").strip() or None
+    return {
+        "minAndroidVersionCode": _optional_positive_int(
+            os.getenv("MIN_ANDROID_VERSION_CODE")
+        ),
+        "minIosBuildNumber": _optional_positive_int(
+            os.getenv("MIN_IOS_BUILD_NUMBER")
+        ),
+        "minAppVersion": min_app_version,
+        "message": message,
+        "iosAppStoreId": ios_app_store_id,
     }
 
 
